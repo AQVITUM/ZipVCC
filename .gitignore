@@ -1,0 +1,36 @@
+# Codex homes, local settings, transcripts and generated artifacts
+.codex/
+config.toml
+auth.json
+before-vcc.toml
+last-delivery.json
+*.bundle
+*.sqlite*
+*.db
+*.p12
+*.pfx
+*.jwk
+*.jks
+*.kdbx
+*.sarif
+/vcc/
+/pending/
+/checks/
+/archives/
+/sessions/
+/archived_sessions/
+/results/
+*.zip
+*.jsonl
+*.log
+.env
+.env.*
+*.pem
+*.key
+
+# Python and local tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store

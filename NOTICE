@@ -1,0 +1,12 @@
+ZipVCC
+Copyright 2026 ZipVCC contributors
+https://github.com/AQVITUM/ZipVCC
+
+ZipVCC includes the unmodified vcc/projector.py from hermes-vcc-engine
+v0.6.0 (7a578c4bdbdf3543a55bed14d5edd279114e2581), distributed as
+vendor/projector.py. Its original attribution follows.
+
+hermes-vcc-engine
+Copyright 2026 danbiocchi
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).

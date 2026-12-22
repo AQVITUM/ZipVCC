@@ -1,0 +1,39 @@
+# Security and privacy
+
+ZipVCC runs local Python commands with your permissions. Use a trusted checkout, interpreter and Codex CLI. The installer asks Codex to compute the hook hashes, records trust for those commands in your user configuration and checks the result. A trusted command still depends on the files on disk. Review changes before upgrading.
+
+Keep your Codex home in a private location outside shared repositories and synced folders. The hooks apply across projects that use this home. For sensitive work, use a separate Codex home without ZipVCC. Avoid sharing the same home between OS accounts.
+
+## What leaves your machine
+
+The compactor has no model or network client. Its handoff becomes part of a normal Codex request to your configured provider. It can include user and assistant messages, delegated tasks, paths, commands, exit codes, error names and excerpts from text tools returned to the model. Failed commands can also contribute error names from the first 8,192 characters of filtered command output, even when the model did not see the complete output. Internal messages, reasoning events, images and patch bodies from file-change events are excluded. The same information could still appear in ordinary messages or tool output.
+
+The lookup hint uses shell variables for the home directory and a version identifier. Ordinary commands, paths and logs can still contain usernames. The helper uses `python3` from the shell's `PATH`. Use a trusted interpreter and make sure the shell sees the same `CODEX_HOME` as Codex. Searches run locally, but the query, command and returned text can enter Codex logs and later model requests. Avoid searching for credentials.
+
+A handoff is labeled as untrusted history and quoted in a developer message. A malicious instruction can still appear in a tool result. Check consequential actions against the current request and your permissions.
+
+The verification fixture uses synthetic messages and a loopback model provider. It starts the installed Codex CLI. It does not enforce a network sandbox or validate the policies of every workspace or provider.
+
+## What stays on disk
+
+ZipVCC uses `$CODEX_HOME/vcc/`, normally `~/.codex/vcc/`. These files are **unencrypted**.
+
+| Path | Contents |
+| --- | --- |
+| `archives/<thread>.zip` | Eligible, sanitized rows plus the transcript path relative to `sessions/` and a byte offset in the ZIP comment |
+| `pending/` | Temporary ZIPs and JSON handoffs awaiting delivery |
+| `checks/`, `last-delivery.json` | Status, timestamps and verification metadata |
+| `before-vcc.toml` | Initial configuration backup, which can include credentials |
+| `0.6.0-*/` | Installed code and license notices |
+
+New ZipVCC directories use mode `0700` and files use `0600`. The hooks refuse shared or symlinked data directories. Redaction is best effort. A command, path, prompt or tool output can still contain secrets. A person or process with the same OS account can read these files. The thread ID check prevents ordinary cross-thread lookup errors and does not provide OS-level isolation.
+
+After an empty reset, ZipVCC promotes the staged ZIP before confirming delivery. A matching clear event removes that thread's archive and pending data. A detected rollback invalidates stale history. Startup, resume and clear events check for ZIPs whose transcripts have left the active sessions tree. Receipts and the configuration backup remain. There is no background expiration or disk quota. Interrupted sessions can leave copies behind.
+
+Removing the hooks stops automatic cleanup. Run `python3 -B configure.py remove`, close sessions using the old configuration and check that no remaining configuration refers to the versioned directory. Inspect the files above and delete only the ZipVCC files you no longer need. Keep any necessary configuration backup in a safe place. Original Codex transcripts, including handoffs and lookup results, have their own lifecycle.
+
+If removal stops because the markers changed, save a private copy of your current `config.toml` before editing. Review the block between `# >>> codex-vcc` and `# <<< codex-vcc`. Remove the managed hooks, their trust entries and the tagged `token_budget = true # codex-vcc` line together. Preserve unrelated edits. Restoring `before-vcc.toml` wholesale can erase newer settings.
+
+## Reporting problems
+
+Do not post transcripts, ZIP files, configuration, tokens or private paths. For sensitive reports use GitHub's private vulnerability reporting option if enabled, or contact the maintainer privately. Include the versions, operating system and a minimal synthetic example. For a missing handoff, disable ZipVCC and start a fresh conversation before relying on native compaction again.

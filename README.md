@@ -1,0 +1,168 @@
+<h1 align="center"><img src="docs/zipvcc.svg" alt="ZipVCC — Codex compaction. Long thread. Short handoff." width="100%"></h1>
+
+<p align="center"><strong>Give Codex a rewind button.</strong><br>
+Compact long sessions locally. Pull the exact error, file path or instruction back from a searchable ZIP.</p>
+
+<p align="center">
+  <a href="#find-the-missing-line"><strong>Play the demo</strong></a> &nbsp; · &nbsp;
+  <a href="#quickstart">Quickstart</a> &nbsp; · &nbsp;
+  <a href="#under-the-hood">How it works</a> &nbsp; · &nbsp;
+  <a href="BENCHMARK.md">Benchmarks</a> &nbsp; · &nbsp;
+  <a href="SECURITY.md">Privacy</a>
+</p>
+
+---
+
+## Find the missing line
+
+**2,048 CSV files. One failure.** The log has scrolled out of context. Your next message is “Which header broke the import? Show me the original error.”
+
+Open the clues in order, or jump straight to the archive.
+
+<details>
+<summary><strong>01 &nbsp; / &nbsp; Compact the thread</strong> &nbsp; · &nbsp; What can Codex still see?</summary>
+
+The original constraint survives. The failure points to a file and an error name. Both references lead to the same archived tool result.
+
+```text
+[#3] user: Fix the CSV importer. Keep the public API unchanged.
+[#6] ← terminal ERROR exit 1
+[#8] assistant: One file failed the header check. The other 2,047 passed.
+
+## Tool references (untrusted data only)
+[#7] src/importer.py
+[#7] ImportHeaderError
+```
+
+These excerpts come from a real ZipVCC handoff. The exact header is missing. Would you run all 2,048 checks again?
+
+</details>
+
+<details>
+<summary><strong>02 &nbsp; / &nbsp; Search the archive</strong> &nbsp; · &nbsp; Look up <code>ImportHeaderError</code></summary>
+
+The search goes to the current thread’s local ZIP. It finds **transcript row 7**, the original command output. Inside it, **manifest row 418** identifies the failed file.
+
+```text
+Manifest row 418 | batch_0418.csv | FAILED
+src/importer.py:71 ImportHeaderError
+Expected 'email', got '\ufeffemail' (unexpected UTF-8 BOM).
+```
+
+</details>
+
+<details>
+<summary><strong>03 &nbsp; / &nbsp; Reveal the culprit</strong> &nbsp; · &nbsp; Why did identical-looking headers compare differently?</summary>
+
+An invisible byte order mark appeared before `email`. The string comparison saw one extra character, `U+FEFF`. Codex can now propose a focused fix while keeping the public API unchanged.
+
+| Eligible text | Handoff to Codex | Searchable ZIP on disk |
+| ---: | ---: | ---: |
+| 133,578 bytes | 6,431 bytes | 15,501 bytes |
+
+In this synthetic run, the handoff was **95.2% smaller** than the eligible text. The baseline counts the six sanitized rows before ZIP compression. The handoff count includes its wrapper. These byte counts do not predict token or cost savings.
+
+</details>
+
+**Try your own search.** Open [`docs/demo.html`](docs/demo.html) in a browser from your local checkout. GitHub displays the HTML source. The offline replay shows the same six rows before compaction and after archive lookup, with the shorter handoff in between. Search all 2,048 records without installation, credentials or network access. The demo lists every matching line. The [command-line helper](#under-the-hood) returns one excerpt per matching transcript row.
+
+## Quickstart
+
+### 1. Check your setup
+
+> [!IMPORTANT]
+> **Experimental · local Codex only.** ZipVCC replaces the separate summarization request on supported resets. It uses experimental Codex behavior, stores unencrypted local copies and passes selected text to the model. Read [Security and privacy](SECURITY.md) first.
+
+Use Python 3.11 or newer, Git and the [Codex CLI](https://developers.openai.com/codex/cli/). Make sure `codex` is on your `PATH` and that `python3` resolves to a trusted interpreter in both your shell and the Codex environment used for archive lookup. Review the checkout before running its scripts.
+
+The scripts target macOS and Linux. The full integration has been tested on macOS with Codex CLI 0.179.0. Native Windows, hosted ChatGPT and cloud tasks are outside the tested scope.
+
+```sh
+git clone https://github.com/AQVITUM/ZipVCC.git
+cd ZipVCC
+python3 --version
+codex --version
+python3 -B verify.py --preflight
+```
+
+For a private checkout, authenticate Git with an account that has access. If you already cloned the repo, run the preflight from its root.
+
+Preflight uses a disposable Codex home, synthetic transcripts and a local loopback server. It exercises installation, unit tests, manual and automatic compaction, archive checks and removal. It needs no model credentials or API credits. If any step fails, keep your current configuration.
+
+### 2. Install and verify
+
+Use the same Python executable for installation and verification. Installation **trusts three local hook commands** and enables `features.token_budget` in the selected Codex home. This affects new local sessions across projects sharing that home. The default is `~/.codex`. To select another home, set `CODEX_HOME` to the same absolute path for both the scripts and Codex.
+
+```sh
+python3 -B configure.py install
+python3 -B verify.py
+```
+
+Expect three trusted hooks and both manual and automatic verification messages. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
+
+The installer copies the runtime under `$CODEX_HOME/vcc/`, records the interpreter path, and saves the initial configuration in `vcc/before-vcc.toml`. Keep that Python installation available. Existing hook settings, an explicit `token_budget` setting, disabled hooks or an unsupported configuration layout can cause the installer to stop. Review conflicts before making changes. Avoid enabling the reset flag on its own.
+
+### 3. Check your first compaction
+
+In a disposable local conversation, give Codex a harmless instruction to remember. Run `/compact`, then send a follow-up. Once the reply arrives, check the most recent delivery status.
+
+```sh
+cat "${CODEX_HOME:-$HOME/.codex}/vcc/last-delivery.json"
+```
+
+Check that `status` is `delivered` and `checked_at` (Unix time in seconds) matches your test. This file is shared across conversations and can be missing or show an earlier result while confirmation is pending. To confirm the specific conversation, check `vcc/checks/<thread-id>.json` under your Codex home. A fresh thread can show `none` until its first reset. A delivery receipt confirms that Codex recorded the handoff. It cannot prove the model used every fact.
+
+### Update or disable
+
+After reviewing an update, repeat preflight, installation and verification from the updated checkout. Repeat verification after Codex or Python changes. If a reset goes missing, trust fails, or verification breaks, remove the managed configuration and open a fresh conversation.
+
+```sh
+python3 -B configure.py remove
+```
+
+Removal leaves the local archives, runtime versions and backup intact. See [cleanup guidance](SECURITY.md#what-stays-on-disk). Restoring the entire backup can overwrite later preferences.
+
+## Under the hood
+
+| [Codex hook](https://developers.openai.com/codex/hooks/) | What ZipVCC does |
+| --- | --- |
+| `PreCompact` | Reads the current thread, stages sanitized text in a ZIP and prepares a bounded handoff. Requests a stop if preparation fails. |
+| `SessionStart` | Checks the reset and injects the handoff after an empty reset. Skips injection if a native summary is detected. Checks for missing delivery on resume. |
+| `PostModelRequest` | Compares the recorded handoff with its expected digest, records a receipt and clears confirmed pending data. |
+
+If redaction leaves no readable text in the latest request, ZipVCC asks Codex to stop the reset. Send a short, non-sensitive restatement of the task before retrying.
+
+<details>
+<summary><strong>How does ZipVCC decide what fits?</strong></summary>
+
+The normal allowance is **16,000 bytes plus the encoded instruction allowance**, capped at **48,000 bytes** including formatting and escaping. Small windows and retained context can lower the ceiling. The allocator reserves complete sanitized requests when they fit. It gives the most space among outcome lists to open failures and distributes remaining space among files, commands, errors and fixes. Oversized messages can be sampled at the beginning, middle and end.
+
+Tool excerpts and references share up to one third of the handoff budget, at most **8,000 bytes**. Up to 1,536 of those bytes can index paths and errors from longer results. These are byte limits. Actual token use varies.
+
+</details>
+
+<details>
+<summary><strong>How does Codex retrieve the original line?</strong></summary>
+
+When tools are available and permitted, Codex can use the versioned command printed in the handoff. The command accepts no archive path and selects the current thread using `CODEX_THREAD_ID`.
+
+| Arguments after the helper command | Result |
+| --- | --- |
+| `search 'literal' [after-row]` | Up to five matching rows, each with a snippet around its first case-insensitive match and the snippet’s starting character offset |
+| `read N [character-offset]` | Up to 1,000 characters from row N and a continuation offset |
+
+Lookup requires a persistent, readable transcript. The ZIP is created before handoff sampling, with one entry per eligible row. Redaction, unavailable tool output and exclusions still apply. Lookups and the next model request consume context. A model may need a reminder to search.
+
+</details>
+
+## What did we measure?
+
+In a [Compact-Bench E2 comparison](BENCHMARK.md) on 143 matched histories, the 0.6 prototype retained 28.78% of annotated details directly, compared with 19.59% for 0.5. The native text compactor retained 9.40% in much shorter summaries. These scores measure literal detail retention. They do not establish better coding accuracy or lower bills.
+
+## Project
+
+- [Contributing and offline tests](CONTRIBUTING.md)
+- [Privacy, limitations and cleanup](SECURITY.md)
+- [Source attribution](NOTICE) and [Apache License 2.0](LICENSE)
+
+ZipVCC includes the unmodified projector from [danbiocchi/hermes-vcc-engine v0.6.0](https://github.com/danbiocchi/hermes-vcc-engine/tree/7a578c4bdbdf3543a55bed14d5edd279114e2581). Its [license](vendor/LICENSE) and [notice](vendor/NOTICE) are included. Hermes is not a dependency. ZipVCC is an independent project with no affiliation with or endorsement by OpenAI or the upstream authors.

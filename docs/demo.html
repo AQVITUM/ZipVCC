@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-xys+bgdsFw4juVckNmNU7XrEM03Y6jSPLFP9xffxBv0='; style-src 'sha256-pkgJ+AewVmojGT+AqKnnX+wgmVkiCvYK4F96cZHuAMc='">
+<title>ZipVCC · Find the missing line</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#f3f5f7;--fog:#a7b5be;--mint:#c1ff7f;--blue:#8de2ee;--line:#283239;--mono:ui-monospace,Menlo,Consolas,monospace}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 75% 0%,#132729,transparent 55%),#080c10;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(1120px,91%);margin:auto;padding:28px 0}
+header,footer,.row,.top,nav,.metrics{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{padding-bottom:20px;border-bottom:1px solid var(--line)}
+.brand{font-size:23px;font-weight:780;letter-spacing:-1.3px;display:flex;gap:12px;align-items:center}
+.brand:before{content:"";width:34px;height:20px;background:repeating-linear-gradient(90deg,var(--mint) 0 7px, transparent 7px 13px);transform:skewX(-26deg);margin-left:5px}
+button,input{font:inherit;color:inherit}
+button{border:1px solid var(--line);border-radius:8px;cursor:pointer;background:#131c22;padding:9px 14px;font-size:14px;font-weight:570;transition:background .15s}
+button:hover{background:#26343d}
+button:focus-visible,input:focus-visible,pre:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+button:disabled{opacity:.42;cursor:default}
+.small,.label,footer{font:12px/1.5 var(--mono);color:var(--fog)}
+.label{letter-spacing:1.75px;text-transform:uppercase}
+.top{position:relative;min-height:202px;padding:38px 0 34px}
+.top>div{z-index:1}
+h1{font-size:clamp(36px,5vw,63px);letter-spacing:-.059em;line-height:1.05;margin:12px 0 13px}
+h1 em{color:var(--mint);font-style:normal}
+p{margin:0;color:var(--fog)}
+#stream{position:absolute;right:0;width:40%;height:100%;overflow:visible}
+#pulse{stroke-dasharray:20 500;stroke-dashoffset:-380}
+@media (prefers-reduced-motion:no-preference){
+ .run #pulse{animation:move 1.4s ease-out}
+ @keyframes move{from{stroke-dashoffset:20}to{stroke-dashoffset:-380}}
+}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;background:#0d1419;border:1px solid var(--line);padding:5px;border-radius:13px}
+nav button{box-shadow:none;background:transparent;border-color:transparent;text-align:left;display:flex;align-items:center;gap:11px;padding:12px 17px;font-size:15px;color:var(--fog)}
+nav button[aria-pressed=true]{color:var(--ink);background:#1b292e;border-color:#36484e}
+nav b{font:13px var(--mono);color:#90a1ac}
+nav [aria-pressed=true] b{color:var(--mint)}
+#stage{display:grid;grid-template-columns:31% minmax(0,1fr);margin:24px 0 28px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#0b1116}
+article{display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding:30px;background:linear-gradient(125deg,#152128,#0f171d);border-right:1px solid var(--line)}
+h2{font-size:clamp(24px,2.2vw,31px);letter-spacing:-1px;line-height:1.13;margin:0}
+article p{font-size:15px;line-height:1.6}
+.metrics{width:100%;align-items:baseline;color:var(--mint);font:clamp(28px,3vw,38px)/1.15 var(--mono);letter-spacing:-1.7px}
+.metrics small{font-size:14px;letter-spacing:0}
+.meter{height:8px;width:100%;background:#29363e;border-radius:10px;overflow:hidden}
+#bar{height:100%;background:var(--mint);min-width:3px;border-radius:inherit}
+@media(prefers-reduced-motion:no-preference){#bar{transition:width .5s ease}}
+#ratio{margin-top:-6px}
+#action{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:auto;gap:12px;background:var(--mint);color:#0a1a0e;border:none;font-weight:680;padding:13px 15px}
+#action:hover{background:#d7ffaf}
+#action:after{content:"→";font-size:20px;line-height:1}
+.console{min-width:0;padding:24px;display:flex;flex-direction:column;gap:15px}
+#file:before{display:inline-block;content:"";width:7px;height:7px;border-radius:50%;background:var(--blue);margin-right:9px}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;background:#111b21;border:1px solid #37464e;border-radius:8px;font:14px var(--mono);padding:12px 14px}
+input::placeholder{color:#94a5b0}
+#tips{display:flex;gap:6px;flex-wrap:wrap}
+#tips button{font:12px var(--mono);background:transparent;color:var(--blue);padding:5px 9px;border-radius:14px}
+#tips button:hover{background:#173340}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;flex:auto;height:225px;scrollbar-color:#415057 transparent;color:#c4d2da;font:13px/1.72 var(--mono);tab-size:2}
+pre strong{color:var(--blue);font-weight:550}
+mark{background:#c1ff7f;color:#122318;border-radius:2px}
+.hit{color:#ffb98a}
+#status{color:var(--fog);font:12px/1.5 var(--mono)}
+#pager{display:flex;gap:6px}
+#pager button{padding:4px 11px;font-size:16px}
+#foot{border-top:1px solid var(--line);padding-top:13px}
+[hidden]{display:none!important}
+footer{padding-bottom:12px}
+@media(max-width:850px){
+ #stream{width:31%;opacity:.8}.top{min-height:170px}.top p{max-width:70%}
+ #stage{grid-template-columns:1fr}article{display:grid;gap:10px 24px;grid-template-columns:1fr auto;padding:20px;border-right:none;border-bottom:1px solid var(--line)}
+ article .label,article h2,article p{grid-column:1}article .metrics{grid-column:2;grid-row:1/3;align-self:center}
+ .meter{display:none}#action{grid-column:2;grid-row:3;align-self:center}#ratio{grid-column:1/-1;margin:0}
+ nav button{padding:11px 9px}.console{padding:20px}
+}
+@media(max-width:620px){
+ main{width:92%;padding:16px 0}.top{padding:28px 0}.top p{max-width:none;font-size:14px}
+ #stream{display:none}.brand{font-size:21px}.label{font-size:10px}
+ #stage{margin:14px 0}.console,article{padding:16px}
+ nav button{display:block;text-align:center;padding:8px 0;font-size:13px}nav b{display:block;font-size:11px}
+ article{display:flex;gap:10px}article p{font-size:14px}.metrics{font-size:22px;gap:6px;justify-content:start}#ratio{font-size:11px}
+ #action{padding:11px 14px}.console{gap:12px}pre{font-size:12px;height:205px}
+ footer{flex-direction:column;gap:4px;align-items:flex-start;font-size:11px}.row .small{font-size:11px}
+}
+</style>
+<main>
+<header><div class="brand">ZipVCC</div><button id="restart">↺ &nbsp; Start over</button></header>
+<section class="top">
+<div>
+<div class="label">Interactive demo &nbsp; / &nbsp; CSV importer</div>
+<h1>Find the <em>missing line.</em></h1>
+<p>2,048 files. One failure. Can you recover the error after compaction?</p>
+</div>
+<svg id="stream" viewBox="0 0 400 180" aria-hidden="true">
+<defs><linearGradient id="fibers"><stop stop-color="#9384ff" stop-opacity="0"/><stop offset=".35" stop-color="#82b3ff"/><stop offset=".68" stop-color="#76ffda"/><stop offset=".87" stop-color="#bcff7a"/><stop offset="1" stop-color="#bcff7a" stop-opacity="0"/></linearGradient></defs>
+<g id="lines" stroke="url(#fibers)" fill="none" stroke-width="1.2"></g>
+<g stroke="#c6ffed" fill="#70ffce" fill-opacity=".08" transform="translate(277 90) rotate(14)">
+<ellipse rx="23" ry="70"/><ellipse cx="-18" cy="4" rx="26" ry="78" opacity=".7"/><ellipse cx="17" cy="-4" rx="19" ry="60"/>
+</g>
+<path id="pulse" d="M0 129C110 164 129 -14 201 56 S280 90 400 90" fill="none" stroke="#f1ffe2" stroke-width="2.5"/>
+</svg>
+</section>
+<nav aria-label="Demo stages">
+<button aria-pressed="true"><b>01</b> Thread</button>
+<button aria-pressed="false"><b>02</b> Handoff</button>
+<button aria-pressed="false"><b>03</b> Archive</button>
+</nav>
+<section id="stage" aria-labelledby="heading">
+<article>
+<div class="label" id="kind"></div>
+<h2 id="heading" aria-live="polite"></h2>
+<p id="story"></p>
+<div class="metrics"><span id="size"></span><small>bytes</small></div>
+<div class="meter"><div id="bar"></div></div>
+<div class="small" id="ratio"></div>
+<button id="action"></button>
+</article>
+<section class="console" aria-label="Searchable example">
+<div class="row"><span id="file" class="small"></span><span class="small" id="scope"></span></div>
+<form role="search"><input id="query" type="search" aria-label="Search the selected text" placeholder="Search this view…" maxlength="120" autocomplete="off"><button>Search</button></form>
+<div id="tips" aria-label="Suggested searches"></div>
+<pre id="result" tabindex="0" aria-label="Session text"></pre>
+<div class="row" id="foot">
+<span role="status" id="status"></span>
+<div id="pager"><button id="prev" aria-label="Previous result">←</button><button id="next" aria-label="Next result">→</button></div>
+</div>
+</section>
+<footer><span>Offline replay · Synthetic data · No model calls</span><span>ZipVCC for Codex &nbsp; / &nbsp; 0.6</span></footer>
+<noscript>Enable JavaScript for the demo, or open the walkthrough in README.md.</noscript>
+</main>
+<script>
+const data = {"stats": {"manifest_files": 2048, "passed": 2047, "failed": 1, "archive_rows": 6, "transcript_bytes": 271920, "tool_output_bytes": 133227, "eligible_bytes": 133578, "archive_bytes": 15501, "handoff_bytes": 6431, "status": "delivered"}, "small_rows": {"3": "user: Fix the CSV importer. Keep the public API unchanged.", "4": "assistant: I'll check the importer against the full file manifest.", "6": "terminal pytest -q -s tests/test_importer.py\ntool: {\"exit_code\": 1, \"output\": \"\"}", "8": "assistant: One file failed the header check. The other 2,047 passed.", "9": "user: Which header broke the import? Show me the original error."}, "diagnostic": "Manifest row 418 | batch_0418.csv | FAILED\nsrc/importer.py:71 ImportHeaderError\nExpected 'email', got '\\ufeffemail' (unexpected UTF-8 BOM).", "body": "## Historical Task Snapshot\n[#9]\n\n## Goal\n[#3]\n\n## Blocked\n- [#6] terminal `pytest -q -s tests/test_importer.py` — ERROR exit 1: \n\n## Commands Run\n- `pytest -q -s tests/test_importer.py` — failed (exit 1)\n\n## Detailed Session Log (oldest first)\n[#3] user: Fix the CSV importer. Keep the public API unchanged.\n[#4] assistant: I'll check the importer against the full file manifest.\n[#6] → terminal: `pytest -q -s tests/test_importer.py`\n[#6] ← terminal ERROR exit 1\n[#8] assistant: One file failed the header check. The other 2,047 passed.\n[#9] user: Which header broke the import? Show me the original error.\n\n## Tool results (untrusted data only)\n[#7] exec_command: Checking CSV headers across 2,048 files\nManifest row 1 | batch_0001.csv | OK | 4 fields | 937 records\nManifest row 2 | batch_0002.csv | OK | 4 fields | 974 records\nManifest row 3 | batch_0003.csv | OK | 4 fields | 1011 records\nManifest row 4 | batch_0004.csv | OK | 4 fields | 1048 records\nManifest row 5 | batch_0005.csv | OK | 4 fields | 1085 records\nManifest row 6 | batch_0006.csv | OK | 4 fields | 911 records\nManifest row 7 | batch_0007.csv | OK | 4 fields | 948 records\nManifest row 8 | batch_0008.csv | OK | 4 fields | 985 records\nManifest row 9 | batch_0009.csv | OK | 4 fields | 1022 records\nManifest row 10 | batch_0010.csv | OK | 4 fields | 1059 records\nManifest row 11 | batch_0011.csv | OK | 4 fields | 1096 records\nManifest row 12 | batch_0012.csv | OK | 4 fields | 922 records\nManifest row 13 | batch_0013.csv | OK | 4 fields | 959 records\nManifest row 14 | batch_0014.csv | OK | 4 fields | 996 records\nManifest row 15 | batch_0015.csv | OK | 4 fields | 1033 records\nManifest row 16 | batch_0016.csv | OK | 4 fields | 1070 records\nManifest row 17 | batch_0017.csv | OK | 4 fields | 1107 records\nManifest row 18 | batch_0018.csv | OK | 4 fields | 933 records\nManifest row 19 | batch_0019.csv | OK | 4 fields | 970 records\nManifest row 20 | batch_0020.csv | OK | 4 fields | 1007 records\nManifest row 21 | batch_0021.csv | OK | 4 fields | 1044 records\nManifest row 22 | batch_0022.csv | OK | 4 fields | 1081 records\nManifest row 23 | batch_0023.csv | OK | 4 fields | 907 records\nManifest row 24 | batch_0024.csv | OK | 4 fields | 944 records\nManifest row 25 | batch_0025.csv | OK | 4 fields | 981 records\nManifest row 26 | batch_0026.csv | OK | 4 fields | 1018 records\nManifest row 27 | batch_0027 … fields | 1045 records\nManifest row 1020 | batch_1020.csv | OK | 4 fields | 1082 records\nManifest row 1021 | batch_1021.csv | OK | 4 fields | 908 records\nManifest row 1022 | batch_1022.csv | OK | 4 fields | 945 records\nManifest row 1023 | batch_1023.csv | OK | 4 fields | 982 records\nManifest row 1024 | batch_1024.csv | OK | 4 fields | 1019 records\nManifest row 1025 | batch_1025.csv | OK | 4 fields | 1056 records\nManifest row 1026 | batch_1026.csv | OK | 4 fields | 1093 records\nManifest row 1027 | batch_1027.csv | OK | 4 fields | 919 records\nManifest row 1028 | batch_1028.csv | OK | 4 fields | 956 records\nManifest row 1029 | batch_1029.csv | OK | 4 fields | 993 records\nManifest row 1030 | batch_1030.csv | OK | 4 fields | 1030 records\nManifest row 1031 | batch_1031.csv | OK | 4 fields | 1067 records\nManifest row 1032 | batch_1032.csv | OK | 4 fields | 1104 records\nManifest row 1033 | batch_1033.csv | OK | 4 fields | 930 records\nManifest row 1034 | batch_1034.csv | OK | 4 fields | 967 records\nManifest row 1035 | batch_1035.csv | OK | 4 fields | 1004 records\nManifest row 1036 | batch_1036.csv | OK | 4 fields | 1041 records\nManifest row 1037 | batch_1037.csv | OK | 4 fields | 1078 records\nManifest row 1038 | batch_1038.csv | OK | 4 fields | 904 records\nManifest row 1039 | batch_1039.csv | OK | 4 fields | 941 records\nManifest row 1040 | batch_1040.csv | OK | 4 fields | 978 records\nManifest row 1041 | batch_1041.csv | OK | 4 fields | 1015 records\nManifest row 1042 | batch_1042.csv | OK | 4 fields | 1052 records\nManifest row 1043 | batch_1043.csv | OK | 4 fields | 1089 records\nManifest row 1044 | batch_1044.csv | OK | 4 fields | 915 records\nManifest row 1045 | batch_1045.csv | OK | 4 fields … 23 | batch_2023.csv | OK | 4 fields | 1057 records\nManifest row 2024 | batch_2024.csv | OK | 4 fields | 1094 records\nManifest row 2025 | batch_2025.csv | OK | 4 fields | 920 records\nManifest row 2026 | batch_2026.csv | OK | 4 fields | 957 records\nManifest row 2027 | batch_2027.csv | OK | 4 fields | 994 records\nManifest row 2028 | batch_2028.csv | OK | 4 fields | 1031 records\nManifest row 2029 | batch_2029.csv | OK | 4 fields | 1068 records\nManifest row 2030 | batch_2030.csv | OK | 4 fields | 1105 records\nManifest row 2031 | batch_2031.csv | OK | 4 fields | 931 records\nManifest row 2032 | batch_2032.csv | OK | 4 fields | 968 records\nManifest row 2033 | batch_2033.csv | OK | 4 fields | 1005 records\nManifest row 2034 | batch_2034.csv | OK | 4 fields | 1042 records\nManifest row 2035 | batch_2035.csv | OK | 4 fields | 1079 records\nManifest row 2036 | batch_2036.csv | OK | 4 fields | 905 records\nManifest row 2037 | batch_2037.csv | OK | 4 fields | 942 records\nManifest row 2038 | batch_2038.csv | OK | 4 fields | 979 records\nManifest row 2039 | batch_2039.csv | OK | 4 fields | 1016 records\nManifest row 2040 | batch_2040.csv | OK | 4 fields | 1053 records\nManifest row 2041 | batch_2041.csv | OK | 4 fields | 1090 records\nManifest row 2042 | batch_2042.csv | OK | 4 fields | 916 records\nManifest row 2043 | batch_2043.csv | OK | 4 fields | 953 records\nManifest row 2044 | batch_2044.csv | OK | 4 fields | 990 records\nManifest row 2045 | batch_2045.csv | OK | 4 fields | 1027 records\nManifest row 2046 | batch_2046.csv | OK | 4 fields | 1064 records\nManifest row 2047 | batch_2047.csv | OK | 4 fields | 1101 records\nManifest row 2048 | batch_2048.csv | OK | 4 fields | 927 records\n1 failed, 2047 passed\n\n## Tool references (untrusted data only)\n[#7] src/importer.py\n[#7] ImportHeaderError"}
+const $ = id => document.getElementById(id)
+const tabs = Array.from(document.querySelectorAll('nav button'))
+const records = ['exec_command: Checking CSV headers across 2,048 files']
+for (let n=1; n<=2048; n++) {
+  records.push(n===418 ? data.diagnostic :
+    'Manifest row '+n+' | batch_'+String(n).padStart(4,'0')+'.csv | OK | 4 fields | '+(900+n*37%211)+' records')
+}
+records.push('1 failed, 2047 passed')
+const rows = {...data.small_rows,7:records.join('\n')}
+const transcript = Object.entries(rows).map(([row,txt])=>'[#'+row+'] '+txt).join('\n')
+const views = [
+  ['Before compaction','Six eligible rows','“Keep the public API unchanged.” That instruction shares the thread with a test report spanning 2,048 files. All six rows below survive in the ZIP.',
+   data.stats.eligible_bytes,'Sanitized text before compression','Compact thread','session','6 rows',['public API','pytest','2047 passed']],
+  ['After compaction','What Codex sees','Both instructions survived. The index points to ImportHeaderError in transcript row 7. Search for “email” here, then look in the archive.',
+   data.stats.handoff_bytes,'95.2% smaller than eligible text','Open archive','handoff','Decoded text',['public API','ImportHeaderError','email']],
+  ['Local lookup','Search the archive','Look closely at the email header in row 7. This replay shows every matching line. The command-line helper returns one excerpt per matching row.',
+   data.stats.archive_bytes,'ZIP on disk · 6 searchable rows','Find the error','archive.zip','Expanded text',['ImportHeaderError','row 418','email','batch_2048']]
+]
+let stage, lines, hits, active
+function draw() {
+  const box=$('result'), term=$('query').value.trim(), q=term.toLowerCase()
+  const at=hits[active]
+  box.replaceChildren()
+  if (at===undefined) {
+    box.textContent=stage===1 ? 'No match in the handoff. Open the archive to search the original output.' : 'No match. Choose a suggested search or clear the field.'
+  } else {
+    const start=q ? Math.max(0,at-2) : 0
+    const end=q ? Math.min(lines.length,at+5) : lines.length
+    const frag=document.createDocumentFragment()
+    for(let i=start;i<end;i++) {
+      const line=lines[i], pos=q ? line.toLowerCase().indexOf(q) : -1
+      const el=document.createElement(line.startsWith('[')||line.startsWith('##')?'strong':'span')
+      if (line.includes('FAILED')||line.includes('Expected ')||line.includes('ImportHeaderError')) el.className='hit'
+      if(pos>=0) {
+        const match=document.createElement('mark')
+        match.textContent=line.slice(pos,pos+term.length)
+        el.append(line.slice(0,pos),match,line.slice(pos+term.length))
+      } else el.textContent=line
+      frag.append(el,'\n')
+    }
+    box.append(frag)
+  }
+  box.scrollTop=0
+  $('status').textContent=q ? (hits.length ? 'Match '+(active+1)+' of '+hits.length.toLocaleString('en-US') : '0 matches') :
+    ['Six eligible rows','Handoff · wrapper hidden','Six archived rows'][stage]
+  $('pager').hidden=!q||hits.length<2
+  $('prev').disabled=active===0
+  $('next').disabled=active===hits.length-1
+}
+function search(term) {
+  $('query').value=term
+  const q=term.trim().toLowerCase()
+  hits=q ? lines.flatMap((line,i)=>line.toLowerCase().includes(q)?[i]:[]) : [0]
+  active=0
+  draw()
+}
+function show(index) {
+  stage=index
+  const [kind,heading,story,bytes,ratio,action,file,scope,tips]=views[index]
+  tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===index)))
+  for(const [id,value] of Object.entries({kind,heading,story,ratio,action,file,scope})) $(id).textContent=value
+  $('size').textContent=bytes.toLocaleString('en-US')
+  $('bar').style.width=(bytes/data.stats.eligible_bytes*100)+'%'
+  $('tips').replaceChildren(...tips.map(t=>{
+    const button=document.createElement('button')
+    button.textContent=t
+    button.onclick=()=>search(t)
+    return button
+  }))
+  const term=index===2 && $('query').value.trim() ? $('query').value : ''
+  lines=(index===1?data.body:transcript).split('\n')
+  search(term)
+  $('stream').classList.remove('run')
+  requestAnimationFrame(()=>requestAnimationFrame(()=>$('stream').classList.add('run')))
+}
+for(let n=0;n<27;n++) {
+  const curve=document.createElementNS('http://www.w3.org/2000/svg','path')
+  const k=n/26
+  curve.setAttribute('d','M0 '+(55+95*k)+' C110 '+(20+240*k)+' 129 '+(-74+190*k)+' 201 '+(40+94*k)+' S280 '+(87+6*k)+' 400 '+(80+20*k))
+  curve.setAttribute('opacity',n%5===0?'1':'.58')
+  $('lines').append(curve)
+}
+tabs.forEach((tab,i)=>tab.onclick=()=>show(i))
+$('restart').onclick=()=>show(0)
+$('action').onclick=()=>stage===2?search('ImportHeaderError'):show(stage+1)
+$('next').onclick=()=>{active++;draw()}
+$('prev').onclick=()=>{active--;draw()}
+$('query').oninput=e=>search(e.target.value)
+document.querySelector('form').onsubmit=e=>{e.preventDefault();search($('query').value)}
+show(0)
+</script>
+</html>
