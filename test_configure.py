@@ -3,6 +3,7 @@ from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 from pathlib import Path
 import shlex
+import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -81,7 +82,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|clear|compact|resume|fork")
         prompt = hooks["UserPromptSubmit"][0]
         self.assertEqual(prompt["matcher"], "*")
-        self.assertIn("/vcc/0.9.0-", prompt["hooks"][0]["command"])
+        self.assertIn("/vcc/0.10.0-", prompt["hooks"][0]["command"])
         self.assertNotIn('trusted_hash = "old"', new)
         self.assertNotIn(command, new)
         with self.assertRaises(RuntimeError):
@@ -96,14 +97,28 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((script.parent / "recall.py").is_file())
         for directory in (self.home, self.home / "vcc", script.parent, script.parent / "vendor"):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-        for name in setup.release_files():
+        for name, data in setup.release_files().items():
             path = script.parent / name
-            self.assertEqual(path.read_bytes(), (setup.ROOT / name).read_bytes())
+            self.assertEqual(path.read_bytes(), data)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         edited = cfg.replace(setup.FLAG, setup.FLAG + "other = true\n") + "[profile]\nx = 2\n"
         self.assertEqual(tomllib.loads(setup.remove(edited)), {"features": {"other": True}, "profile": {"x": 2}})
         with self.assertRaises(RuntimeError):
             setup.remove(cfg.replace(setup.END, "[[hooks.Extra]]\n" + setup.END))
+
+    def test_lookup_preserves_interpreter_flags_and_literal_arguments(self):
+        self.home.mkdir()
+        python = self.home / "Python '$HOME"
+        python.symlink_to(setup.sys.executable)
+        with patch.object(setup.sys, "executable", str(python)):
+            launcher = self.home / "codex_vcc.py.sh"
+            launcher.write_bytes(setup.release_files()[launcher.name])
+        launcher.with_suffix("").write_text(
+            "import sys\nassert sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode\n"
+            "print(sys.argv[1:])\n")
+        args = ["search", "Atlas '$HOME' *"]
+        result = subprocess.check_output(["/bin/sh", launcher, *args], env={"PATH": ""}, text=True)
+        self.assertEqual(result, f"{args}\n")
 
     def test_notice_only_update_preserves_previous_release(self):
         setup.install()

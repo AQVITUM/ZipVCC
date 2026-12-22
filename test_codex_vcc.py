@@ -31,7 +31,7 @@ class HookTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name).resolve()
         self.enterContext(patch.object(vcc, "HOME", home))
-        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.9.0-aabbccddeeff/codex_vcc.py"'))
+        self.enterContext(patch.object(vcc, "LOOKUP", '/bin/sh "$HOME/.codex/vcc/0.10.0-aabbccddeeff/codex_vcc.py.sh"'))
         sid = str(uuid4())
         self.path = home / "sessions" / "2026/12/21" / f"rollout-test-{sid}.jsonl"
         self.path.parent.mkdir(parents=True)
@@ -219,12 +219,31 @@ class HookTests(unittest.TestCase):
         self.assertIn("final result", body)
         self.assertNotIn("hidden-note", body)
 
-    def test_redacted_only_request_cannot_become_visible_by_clipping(self):
+    def test_redacted_request_keeps_its_row_without_promoting_a_previous_task(self):
         self.user("Previous task")
-        self.user("password=sample\n" * 2000)
-        with self.assertRaisesRegex(ValueError, "no visible user message"):
-            self.prepare()
-        self.assertFalse(self.pending.exists())
+        self.user("password=hidden-value\n" * 2000)
+        self.prepare()
+        self.reset(32768, 31663)
+        summary = self.start()["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(summary.encode()), 4000)
+        _, guide, quoted = summary.split("\n", 2)
+        self.assertIn("Do not infer it from earlier tasks", guide)
+        body = json.loads(quoted)
+        self.assertIn(vcc.projector.TASK_HEADING + "\n[#3]", body)
+        self.assertIn("[#3] user: [redacted]", body)
+        self.assertEqual(body.count("[redacted]"), 1)
+        self.assertNotIn("hidden-value", summary)
+        self.assertFalse(vcc.lookup("search", "hidden-value"))
+        self.assertTrue(vcc.lookup("read", 3)["text"].startswith("user: [redacted]\n[redacted]"))
+
+    def test_fully_redacted_first_message_delivers_and_warning_expires(self):
+        self.user("password:\n  hidden-value")
+        summary = self.delivered()
+        self.assertIn("fully redacted", summary)
+        self.assertNotIn("hidden-value", summary)
+        self.assertEqual(json.loads(self.receipt.read_bytes())["status"], "delivered")
+        self.user("Check the migration.")
+        self.assertNotIn("fully redacted", self.delivered())
 
     def test_many_turns_keep_goal_latest_request_and_failure(self):
         self.enterContext(patch.object(vcc, "MAX_BYTES", 16000))
@@ -491,6 +510,70 @@ class HookTests(unittest.TestCase):
         self.assertNotIn(vcc.RECALL_HEADER, self.delivered())
         self.assertFalse(vcc.lookup("search", vcc.RECALL_HEADER))
 
+    def test_synonyms_work_through_the_index_without_changing_manual_search(self):
+        self.user("Review the build.")
+        self.output("padding " * 900 + "The rollback checklist is in the blue binder. " + "tail " * 6000)
+        self.assertNotIn("blue binder", self.delivered())
+        for indexed in (True, False):
+            if not indexed:
+                self.index.unlink(missing_ok=True)
+            result = self.prompt("Where are the reversal instructions?")
+            hit, = map(json.loads, result["hookSpecificOutput"]["additionalContext"].splitlines()[1:])
+            self.assertIn("blue binder", hit["text"])
+            self.assertTrue(vcc.lookup("read", hit["row"], hit["offset"])["text"].startswith(hit["text"]))
+        self.assertFalse(vcc.lookup("search", "reversal instructions"))
+
+    def test_pronoun_uses_direct_user_topic_across_reset_and_recovery(self):
+        self.user("Review Borealis.")
+        for name, date in (("Borealis", "Monday"), ("Castor", "Friday")):
+            self.output(name + " status. " + "padding " * 900 + f"{name} due {date}. " + "tail " * 6000)
+        self.assertNotIn("due Monday", self.delivered())
+        for archive in ("healthy", "damaged"):
+            if archive == "damaged":
+                self.archive.write_bytes(b"damaged")
+            result = str(self.prompt("What was its deadline?"))
+            self.assertIn("Borealis due Monday", result)
+            self.assertNotIn("Friday", result)
+        self.user("Review Castor.")
+        self.item("AgentMessage", content=[{"type": "Text", "text": "Borealis"}])
+        self.output("Borealis")
+        result = str(self.prompt("What was its deadline?"))
+        self.assertIn("Castor due Friday", result)
+        self.assertNotIn("Monday", result)
+        self.user("Review Castor and Borealis.")
+        self.assertNotIn("hookSpecificOutput", self.prompt("What was its deadline?"))
+        self.user("password=Borealis")
+        self.assertNotIn("hookSpecificOutput", self.prompt("What was its deadline?"))
+
+    def test_visible_specific_answer_does_not_backfill_an_older_alternative(self):
+        self.user("Review schedule.")
+        self.output("padding " * 900 + "Borealis deadline Friday. " + "tail " * 6000)
+        self.item("AgentMessage", content=[{"type": "Text", "text": "Borealis deadline Monday."}])
+        summary = self.delivered()
+        self.assertIn("Borealis deadline Monday", summary)
+        self.assertNotIn("Friday", summary)
+        self.assertIsNone(self.prompt("What is the Borealis deadline?"))
+        self.assertIn("Friday", str(self.prompt("What was the earlier Borealis deadline?")))
+        self.assertIn("Friday", vcc.lookup("search", "Borealis deadline Friday")[0]["text"])
+
+    def test_post_reset_user_correction_blocks_old_fact_until_history_requested(self):
+        self.user("Review the build.")
+        self.output("padding " * 900 + "Borealis deadline Friday. " + "tail " * 6000)
+        self.assertNotIn("Friday", self.delivered())
+        self.user("Correction: Borealis deadline Monday.")
+        self.assertIsNone(self.prompt("What is the Borealis deadline?"))
+        self.assertIsNone(self.prompt("What is its deadline?"))
+        self.assertIn("Friday", str(self.prompt("What was the original Borealis deadline?")))
+
+    def test_visible_answer_does_not_hide_newer_evidence(self):
+        self.user("Review schedule.")
+        self.item("AgentMessage", content=[{"type": "Text", "text": "Borealis deadline Monday."}])
+        self.output("padding " * 900 + "Borealis deadline Friday. " + "tail " * 6000)
+        summary = self.delivered()
+        self.assertIn("Borealis deadline Monday", summary)
+        self.assertNotIn("Friday", summary)
+        self.assertIn("Friday", str(self.prompt("What is the Borealis deadline?")))
+
     def test_live_status_uses_current_version_evidence_and_receipt_guidance(self):
         self.user("Review the build.")
         self.output("version recent " + "noise " * 1200 + "compact network KNOWN_HEADERS")
@@ -668,7 +751,7 @@ class HookTests(unittest.TestCase):
         self.item("AgentMessage", content=[{"type": "Text", "text": "<think>hidden-reasoning</think> Done"}])
         self.item("CommandExecution", command=["cat", "log"], exit_code=0, aggregated_output="hidden-output")
         self.item("CommandExecution", command=["sh", "-c",
-                  "python3 -ISB '/home/test user/codex_vcc.py' search hidden-query"], exit_code=0)
+                  vcc.LOOKUP + " search hidden-query"], exit_code=0)
         self.output("a line\n" * 1500 + "ticket Q43\npassword=hidden-secret\n" + "more\n" * 5000)
         self.output("hidden-context", "new_context", "function_call")
         self.output(vcc.LOOKUP_RESULT + "\nhidden-recall")

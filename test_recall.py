@@ -144,3 +144,62 @@ class PassageTests(unittest.TestCase):
         self.assertIn("verified", hit["text"])
         self.assertIn("verify live", vcc.recall.live_hint("Which version are we on?"))
         self.assertFalse(vcc.recall.live_hint("What version did we use in November?"))
+
+
+class PrecisionTests(unittest.TestCase):
+    def test_synonyms_are_one_vote_and_need_a_subject(self):
+        words = vcc.recall_terms("Who owns Boreal?")
+        rows = {1: "assistant: Boreal has its own update channel.",
+                2: "assistant: Responsible for Boreal is Ida.",
+                3: "exec: Assigned owner responsible for other projects."}
+        hit, = vcc.prompt_hits(rows, words)
+        self.assertEqual(hit["row"], 2)
+        words = vcc.recall_terms("Boreal owner responsible")
+        self.assertFalse(vcc.prompt_hits({3: rows[3]}, words))
+        self.assertLessEqual(len(vcc.recall.index_terms(["price", "location", "owner", "rollback",
+                                                       "preference", "fix", "select", "remove"])), 8)
+
+    def test_revisions_keep_later_evidence_and_allow_explicit_history(self):
+        words = vcc.recall_terms("Which Polar channel?")
+        rows = {1: "user: Decision: Polar channel green.",
+                2: "user: Correction: use Polar channel blue.",
+                3: "user: From now on use Polar channel red.",
+                4: "assistant: Correction: Polar channel blue.",
+                5: "user: Correction: use Lunar channel orange."}
+        hits = vcc.prompt_hits(rows, words)
+        self.assertEqual(hits[0]["row"], 3)
+        self.assertTrue(all(hit["row"] >= 3 for hit in hits))
+        self.assertIn(1, [hit["row"] for hit in vcc.prompt_hits(rows, words, historical=True)])
+        rows[6] = "user: Use Polar channel yellow."
+        hit, = vcc.prompt_hits(rows, words)
+        self.assertEqual(hit["row"], 6)
+
+    def test_followups_respect_explicit_subjects_and_ordered_pairs(self):
+        self.assertFalse(vcc.recall.reference("Is it true Vega failed?", ["true", "vega", "fail"]))
+        for pronoun, anchor in (("former", "arcadia"), ("latter", "arc")):
+            turns = [user("Compare Arcadia and Arc."), user(f"What was the {pronoun}'s deadline?")]
+            self.assertEqual(vcc.handoff_query(turns), ([anchor, "deadline"], anchor))
+        self.assertEqual(vcc.handoff_query([user("Review Atlas and Mercury."), user("Which port did it use?")]),
+                         ([], None))
+
+    def test_handoff_focus_matches_previous_user_subject(self):
+        turns = [user("Review Castor."), user("What was its deadline?")]
+        results = [(3, "exec", "padding " * 900 + "Castor due Monday. " + "tail " * 2000)]
+        results.extend((n, "exec", f"Other deadline {n} " + "status " * 200) for n in range(4, 101))
+        body = vcc.adaptive_summary(turns, 4000, results, 1000)
+        self.assertIn("Castor due Monday", body)
+        self.assertLessEqual(vcc.cost(body), 4000)
+
+    def test_repeated_progress_leaves_space_for_distinct_evidence(self):
+        turns = [user("Check the migration."), {"role": "assistant", "content": "Ticket P413."}]
+        turns.extend({"role": "assistant", "content": "Still waiting on tests."} for _ in range(120))
+        turns.extend(user("Keep going.") for _ in range(300))
+        results = [(430, "exec", "Evidence R743.")] + [(i, "exec", "pending") for i in range(431, 600)]
+        body = vcc.adaptive_summary(turns, 4000, results, 1000)
+        self.assertLessEqual(vcc.cost(body), 4000)
+        for text in ("Ticket P413.", "Still waiting on tests.", "Keep going.", "Evidence R743.", "pending"):
+            self.assertEqual(body.count(text), 1)
+        for text in ("[#122] assistant:", "[#422] user:", "[#599] exec:"):
+            self.assertIn(text, body)
+        self.assertEqual(vcc.adaptive_summary([user("Start"), user("Continue"), user("Continue")],
+                                              4000).count("Continue"), 2)

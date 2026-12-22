@@ -90,8 +90,9 @@ def run_case(app, server, home, work, auto, release):
     texts = [part["text"] for item in server.calls[-1] if item.get("role") == "developer"
              for part in item.get("content", []) if part.get("text", "").startswith(HEADER)]
     assert len(texts) == 1, "expected exactly one VCC summary in the continuation"
-    lookup = f'python3 -ISB "${{CODEX_HOME:-$HOME/.codex}}/vcc/{release.name}/codex_vcc.py"'
-    assert lookup + " search" in texts[0] and str(release) not in texts[0]
+    lookup = f'/bin/sh "${{CODEX_HOME:-$HOME/.codex}}/vcc/{release.name}/codex_vcc.py.sh"'
+    for guidance in (initial[0], texts[0]):
+        assert lookup + " search" in guidance and str(release) not in guidance and sys.executable not in guidance
     assert texts[0].count("Keep route M7.") == 1, "middle of long request lost or duplicated"
     assert all(t in texts[0] for t in ("fixture 517", "FixtureBuildError", "failed (exit 7)"))
     assert texts[0].count("lane XJ-913") == 1, "failed tool output was lost or duplicated"
@@ -141,8 +142,8 @@ def run_case(app, server, home, work, auto, release):
 
     def lookup_command(*args):
         result = subprocess.check_output(
-            [sys.executable, "-ISB", str(release / "codex_vcc.py"), *args],
-            cwd=work, env=dict(HOME=str(home.parent), CODEX_HOME=str(home), CODEX_THREAD_ID=tid), timeout=10)
+            ["/bin/sh", "-c", lookup + ' "$@"', "lookup", *args],
+            cwd=work, env=dict(HOME=str(home.parent), CODEX_HOME=str(home), CODEX_THREAD_ID=tid, PATH=""), timeout=10)
         assert b"hidden-fixture" not in result
         return json.loads(result.split(b"\n", 1)[1])
 
@@ -151,10 +152,14 @@ def run_case(app, server, home, work, auto, release):
     totals = json.loads(stats.read_bytes())
     for key, delta in dict(searches=3, matches=3, reads=1, failures=0).items():
         assert totals[key] == previous.get(key, 0) + delta, (key, previous, totals)
+    assert "due Tuesday" not in json.dumps(server.calls[-1]), "follow-up answer already visible"
+    recalls = probe("What was its deadline?")
+    assert any("JuniperGate due Tuesday" in r and "due Friday" not in r for r in recalls), (
+        "expected the prior user subject and a synonym in the same passage")
     recalls = probe("Are we on the latest version now and did this recent compact work properly?")
     assert sum("verify live" in text.lower() and "vcc/checks/" in text for text in recalls) == 1, (
         "expected live verification guidance with a thread receipt reference")
-    print("Startup guidance, automatic recall, deduplication, statistics and live verification guidance verified")
+    print("Startup guidance, automatic recall, follow-up, deduplication, statistics and live guidance verified")
     print("Automatic" if auto else "Manual × 2", "verified bytes", check["delivered_bytes"], "of", check["byte_limit"])
 
 
@@ -190,8 +195,12 @@ def verify():
         home, work = root / "codex", root / "work"
         home.mkdir()
         work.mkdir()
+        (home / "vcc").mkdir(mode=0o700)
+        (home / "vcc" / release.name).symlink_to(release)
         (work / "fixture.log").write_text("FixtureBuildError: lane XJ-913\npassword=hidden-fixture\n"
-                                          + "north " * 300 + "JuniperGate mark Q-731" + " south" * 1000)
+                                          + "north " * 300 + "JuniperGate mark Q-731. " + "south " * 100
+                                          + "JuniperGate due Tuesday. " + "west " * 100
+                                          + "OtherGate due Friday. " + "south " * 800)
         source = home / "config.toml"
         key_path = json.dumps(str(CONFIG), ensure_ascii=False)[1:-1]
         source.write_text(f'''model_provider = "fixture"

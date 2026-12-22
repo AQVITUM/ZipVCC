@@ -8,9 +8,11 @@ Keep your Codex home in a private location outside shared repositories and synce
 
 The compactor has no model or network client. Its handoff becomes part of a normal Codex request to your configured provider. It can include user and assistant messages, delegated tasks, paths, commands, exit codes, error names and excerpts from text tools returned to the model. Failed commands can also contribute error names from the first 8,192 characters of filtered command output, even when the model did not see the complete output. Internal messages, reasoning events, images and patch bodies from file-change events are excluded. The same information could still appear in ordinary messages or tool output.
 
-The lookup hint uses shell variables for the home directory and a version identifier. Ordinary commands, paths and logs can still contain usernames. The helper uses `python3` from the shell's `PATH`. Use a trusted interpreter and make sure the shell sees the same `CODEX_HOME` as Codex. Searches run locally, but the query, command and returned text can enter Codex logs and later model requests. Avoid searching for credentials.
+The lookup hint uses shell variables for the home directory and a version identifier. The launcher runs under `/bin/sh` and stores the installer’s Python path locally. That path contributes to the release hash. The hint omits the path, though ordinary commands, paths and logs can still contain usernames. Use a trusted interpreter and make sure the shell sees the same `CODEX_HOME` as Codex. Searches run locally, but the query, command and returned text can enter Codex logs and later model requests. Avoid searching for credentials.
 
-At prompt submission, ZipVCC processes the prompt locally and may attach up to 1,536 bytes of extra context to the normal request. That limit includes optional guidance to verify current status. The guidance is fixed text and grants no permissions. Automatic selection can resurface older user constraints, replies and tool excerpts when the latest direct request shares terms with them. A handoff is labeled as untrusted history and quoted in a developer message. A malicious instruction can still appear in a tool result. Check consequential actions against the current request and your permissions.
+At prompt submission, ZipVCC processes the prompt locally and may attach up to 1,536 bytes of extra context to the normal request. That limit includes optional guidance to verify current status. The guidance is fixed text and grants no permissions. Related words and a subject from the previous direct user message can resurface older constraints, replies and tool excerpts. Matching can miss a correction or select stale information. A handoff is labeled as untrusted history and quoted in a developer message. A malicious instruction can still appear in a tool result. Check consequential actions against the current request and your permissions.
+
+If the latest direct request is fully redacted, the handoff marks its row and warns Codex against inferring the task from prior messages. The archive retains the sanitized placeholders. Never include credentials in a restatement.
 
 The verification fixture uses synthetic messages and a loopback model provider. It starts the installed Codex CLI. It does not enforce a network sandbox or validate the policies of every workspace or provider.
 
@@ -26,7 +28,7 @@ ZipVCC uses `$CODEX_HOME/vcc/`, normally `~/.codex/vcc/`. These files are **unen
 | `checks/`, `last-delivery.json` | Status, timestamps and verification metadata |
 | `statistics.json` | Four local integer counters across all threads. No query, result, ID, timestamp or per-chat monitoring log |
 | `before-vcc.toml` | Initial configuration backup, which can include credentials |
-| `0.9.0-*/` and older releases | Installed code and license notices |
+| `0.10.0-*/` and older releases | Installed code, license notices and, from 0.10, the lookup launcher |
 
 New ZipVCC directories use mode `0700` and files use `0600`. The hooks refuse shared or symlinked data directories. Redaction is best effort. A command, path, prompt or tool output can still contain secrets. A person or process with the same OS account can read these files. The thread ID check prevents ordinary cross-thread lookup errors and does not provide OS-level isolation.
 

@@ -139,14 +139,18 @@ def enable(clean):
 def release_files():
     names = ("codex_vcc.py", "archive_index.py", "recall.py", "vendor/projector.py",
              "LICENSE", "NOTICE", "vendor/LICENSE", "vendor/NOTICE")
-    return {name: (ROOT / name).read_bytes() for name in names}
+    files = {name: (ROOT / name).read_bytes() for name in names}
+    # Use the hook interpreter even when the lookup shell has a different PATH.
+    launcher = f'exec {shlex.quote(sys.executable)} -ISB "${{0%.sh}}" "$@"\n'
+    files["codex_vcc.py.sh"] = launcher.encode()
+    return files
 
 
 def release_name(files=None):
     digest = hashlib.sha256()
     for name, data in (files or release_files()).items():
         digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
-    return "0.9.0-" + digest.hexdigest()[:12]
+    return "0.10.0-" + digest.hexdigest()[:12]
 
 
 def write_once(path, data):
