@@ -26,11 +26,13 @@ Compact long sessions locally. Pull the exact error, file path or instruction ba
 
 ---
 
-## What changed in 0.8?
+## What changed in 0.9?
 
-ZipVCC now tells Codex how to find missing history at startup, resume, fork, clear and after a supported reset. Once a thread has an archive, a new prompt can retrieve relevant excerpts even between compactions. Codex receives the guidance and excerpts as separate developer context. Your typed prompt, personalization and Codex’s own instructions stay intact. The added text uses input tokens.
+ZipVCC now ranks short passages. A question about version `2.8` can find `2.8.1` without matching `2.80`. A filename can point directly to its error line in a long log. Weak matches can yield no excerpts. For current status, the hook can remind Codex to check live evidence, including the current thread’s compaction receipt.
 
-The new hook searches only the current thread. A short query, ambiguous wording or redaction can still leave gaps. [How automatic retrieval works](#automatic-retrieval) covers the limits and the four local counters. [The 100-reset test](BENCHMARK.md#repeated-compactions-and-storage) covers historical lookup.
+In a [448-question synthetic replay](BENCHMARK.md#automatic-retrieval), 0.9 put the answer first on 316 of 318 answerable prompts, up from 240 with 0.8. It surfaced history on 4 of 130 unanswerable prompts, down from 85. These are development fixtures. Real questions can use different words, and a past result can be stale.
+
+Retrieval stays local to one thread. Guidance and excerpts arrive as separate developer context and consume input tokens. The typed prompt, personalization and Codex instructions stay intact. The [automatic retrieval limits](#automatic-retrieval) and four aggregate counters still apply.
 
 ## Find the missing line
 
@@ -117,7 +119,7 @@ python3 -B configure.py install
 python3 -B verify.py
 ```
 
-Expect four trusted hooks, two successive manual resets and an automatic reset. The fixture checks that a later prompt retrieves a fact absent from the handoff, that repeating the question avoids a duplicate and that personalization stays visible. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
+Expect four trusted hooks, two successive manual resets and an automatic reset. The fixture checks that a later prompt retrieves a fact absent from the handoff, that repeating the question avoids a duplicate, that a status question receives verification guidance and that personalization stays visible. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
 
 The installer copies the runtime under `$CODEX_HOME/vcc/`, records the interpreter path, and saves the initial configuration in `vcc/before-vcc.toml`. Keep that Python installation available. Existing hook settings, an explicit `token_budget` setting, disabled hooks or an unsupported configuration layout can cause the installer to stop. Review conflicts before making changes. Avoid enabling the reset flag on its own.
 
@@ -154,7 +156,13 @@ If the latest request contains only an image or redaction leaves no readable tex
 
 ### Automatic retrieval
 
-On a user prompt with searchable terms, ZipVCC checks the current thread and its transcript, then ranks candidate rows by word overlap. It uses up to eight terms and fetches up to eight indexed candidates per term. Without an index it checks the first 16 and most recent 128 entries. The prompt path reads at most 4 MiB of candidate text from the ZIP. It skips exact excerpts already in the handoff or recent recall messages where possible. Up to three quoted excerpts share a **1,536-byte** limit including their warning, row numbers and offsets.
+After a compaction, the prompt hook searches eligible text in the current thread. It keeps up to eight terms, including dotted versions, file paths, flags and commit IDs. It checks whole words and a small set of related forms such as `compact` and `compaction`. Manual literal search is unchanged.
+
+For each term the index supplies up to eight recent rows and three early rows. Up to 16 extra rows come from overlap among the latest 64 matches per term. Without an index the hook checks the first 16 and most recent 128 entries. The prompt path reads at most 4 MiB of candidate text from the ZIP.
+
+ZipVCC scores passages of up to 260 characters, favoring sentence and line boundaries. BM25-style weights favor rarer terms within the candidate pool and limit the benefit of repetition. User decisions and reported outcomes get extra weight. Current-state questions favor recent evidence. The hook skips weak results, exact excerpts already visible and minor variations such as repeated retry lines where possible. Up to three quoted excerpts share a **1,536-byte** limit including the warning, optional verification reminder, row numbers and offsets.
+
+The verification reminder asks Codex to check current evidence when permitted. The hook itself does not contact a service or attest to the current deployment. For compaction questions, compare the latest reset in this conversation with its own receipt. A receipt from an older reset can be out of date.
 
 The guidance asks Codex to search before guessing at an earlier decision or asking for the same information again. It asks Codex to flag uncertainty after repeated misses. The model still decides whether to perform further lookups. Commands and excerpts can appear in the Codex transcript.
 
@@ -169,7 +177,7 @@ The normal allowance is **16,000 bytes plus the encoded instruction allowance**,
 
 When all requests cannot fit, ZipVCC gives priority to the latest task, the original goal and up to eight older user rows with related terms or instruction cues. English and German cues include prohibitions, decisions, pending work and corrections. The handoff keeps the original speakers and row order. It does not decide which obligations are still open.
 
-Up to eight words from the latest direct request guide automatic selection of older user text, replies and tool results. The indexed path considers the latest 256 tool outputs and up to eight additional candidates per term. It can focus an excerpt around a match. Delegated tasks and tool output cannot initiate this retrieval. No extra model call is made.
+Up to eight terms from the latest direct request guide automatic selection of older user text, replies and tool results. The indexed path considers the latest 256 tool outputs and up to eight additional candidates per term. It can focus an excerpt around a match. Delegated tasks and tool output cannot initiate this retrieval. No extra model call is made.
 
 Tool excerpts and references share up to one third of the handoff budget, at most **8,000 bytes**. Up to 1,536 of those bytes can index paths and errors from longer results. These are byte limits. Actual token use varies.
 

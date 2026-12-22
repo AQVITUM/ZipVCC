@@ -80,3 +80,67 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(len(set(terms)), 8)
         self.assertIn("record_17", terms)
         self.assertEqual(vcc.recall_terms("Bitte prüfen PRÜFEN"), ["prüfen"])
+
+
+class PassageTests(unittest.TestCase):
+    def hits(self, question, *rows):
+        return vcc.prompt_hits(dict(enumerate(rows, 1)), vcc.recall_terms(question),
+                               bool(vcc.recall.live_hint(question)))
+
+    def test_strong_identifiers_exclude_prefixes_and_wrong_files(self):
+        for query, answer, wrong in (
+            ("v0.8", "installed 0.8.2", "0.80 and 10.8 and 1.0.8"),
+            ("lib/gate.py line 200", "lib/gate.py:200", "lib/gate.py.bak:200"),
+            ("abcde01", "abcde01234567", "abcd001234567"),
+            ("1234567", "ticket 1234567", "ref 12345678"),
+            ("--dry-run", "--dry-run=true", "--dry-run-only"),
+            ("Can you find --no-color?", "--no-color", "color --no-colors"),
+        ):
+            with self.subTest(query=query):
+                hit, = self.hits(query, "exec: " + answer, "exec: " + wrong)
+                self.assertEqual(hit["row"], 1)
+
+    def test_generic_and_partial_matches_can_abstain(self):
+        self.assertFalse(self.hits("Any work now?", "exec: network KNOWN_HEADERS", "user: work"))
+        self.assertFalse(self.hits("Who founded Vega?", "exec: Vega output."))
+        self.assertFalse(self.hits("Which node ran 0.8?", "exec: node ran 0.81.0"))
+        self.assertFalse(self.hits("Why did builder.py fail?", "exec: builder.pyc failed"))
+
+    def test_inflected_terms_corrections_and_current_status(self):
+        self.assertEqual(self.hits("Did we fix Alpine?", "exec: Alpine fixed.")[0]["row"], 1)
+        hits = self.hits("What is the high-level status of the Alpine rollout now?",
+                         "exec: Alpine rollout failed.", "exec: Alpine rollout completed.")
+        self.assertEqual(hits[0]["row"], 2)
+        hits = self.hits("Which Polar channel?", "user: Correction. Use Polar channel blue.",
+                         "exec: Polar channel green.", "exec: Channels printed.")
+        self.assertEqual(hits[0]["row"], 1)
+        self.assertTrue(self.hits("Did the compact succeed on Atlas?", "exec: Atlas compaction passed."))
+
+    def test_long_log_cannot_pool_distant_words_and_offsets_are_exact(self):
+        row = "exec: " + "α\n" * 300 + "Gatekeeper timeout at socket 187.\n" + "next line\n" * 100
+        hits = self.hits("Gatekeeper timeout", row, "exec: Gatekeeper\n" + "noise " * 900 + "timeout.")
+        hit = hits[0]
+        self.assertEqual(hit["row"], 1)
+        self.assertIn("Gatekeeper timeout at socket 187.", hit["text"])
+        self.assertTrue(row.startswith(hit["text"], hit["offset"]))
+        self.assertEqual(row[hit["offset"] - 1], "\n")
+        self.assertTrue(hit["text"].endswith("next line"))
+
+    def test_rare_passage_and_command_prefix(self):
+        rows = ["exec: frequent flag passed"] * 10 + ["exec: flag Nebula", "terminal echo Nebula: ready"]
+        self.assertEqual(self.hits("Nebula flag", *rows)[0]["row"], 11)
+        self.assertIn("terminal echo Nebula", self.hits("Nebula", rows[-1])[0]["text"])
+
+    def test_signatures_preserve_order_and_negations(self):
+        signature = vcc.recall.signature
+        self.assertEqual(signature("Gate passed. Retry 3."), signature("gate  passed. Retry 2."))
+        self.assertNotEqual(signature("Use A instead of B"), signature("Use B instead of A"))
+        self.assertNotEqual(signature("Use A"), signature("Do not use A"))
+        self.assertNotEqual(signature("Use 1.2"), signature("Use 1.3"))
+
+    def test_outcome_at_end_of_repeated_log_and_live_question(self):
+        log = "exec: " + ("Tundra build pending.\n" * 250) + "Tundra build verified."
+        hit, = self.hits("Tundra build", log)
+        self.assertIn("verified", hit["text"])
+        self.assertIn("verify live", vcc.recall.live_hint("Which version are we on?"))
+        self.assertFalse(vcc.recall.live_hint("What version did we use in November?"))

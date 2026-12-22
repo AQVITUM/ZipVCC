@@ -31,7 +31,7 @@ class HookTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name).resolve()
         self.enterContext(patch.object(vcc, "HOME", home))
-        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.8.0-aabbccddeeff/codex_vcc.py"'))
+        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.9.0-aabbccddeeff/codex_vcc.py"'))
         sid = str(uuid4())
         self.path = home / "sessions" / "2026/12/21" / f"rollout-test-{sid}.jsonl"
         self.path.parent.mkdir(parents=True)
@@ -490,6 +490,36 @@ class HookTests(unittest.TestCase):
         self.user("Next task.")
         self.assertNotIn(vcc.RECALL_HEADER, self.delivered())
         self.assertFalse(vcc.lookup("search", vcc.RECALL_HEADER))
+
+    def test_live_status_uses_current_version_evidence_and_receipt_guidance(self):
+        self.user("Review the build.")
+        self.output("version recent " + "noise " * 1200 + "compact network KNOWN_HEADERS")
+        self.output("noise " * 700 + "Installed version 2.8.1. All hooks trusted. " + "more " * 6000)
+        self.output("Installed 2.80.1 in a different fixture.")
+        self.assertNotIn("2.8.1", self.delivered())
+        prompt = "Are we on the newest 2.8 version now and did this recent compact work properly?"
+        text = self.prompt(prompt)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("verify live", text)
+        self.assertIn("vcc/checks/$CODEX_THREAD_ID.json", text)
+        hit, = map(json.loads, text.splitlines()[1:])
+        self.assertIn("Installed version 2.8.1", hit["text"])
+        self.assertTrue(vcc.lookup("read", hit["row"], hit["offset"])["text"].startswith(hit["text"]))
+        self.assertLessEqual(len(text.encode()), vcc.RECALL_BYTES)
+        guide = self.prompt("Are we on the latest 7.7 version now?")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("verify live", guide)
+        self.assertEqual(len(guide.splitlines()), 1)
+        self.assertIsNone(self.prompt("password=Are we on the latest 7.7 version now?"))
+        self.assertIsNone(self.prompt(prompt, agent_id="child"))
+
+    def test_near_duplicate_suppression_within_and_across_recall_messages(self):
+        self.user("Review the build.")
+        for n in range(3):
+            self.output("padding " * 700 + f"\nOpalGate build passed. Retry {n}.\n" + "more " * 6000)
+        self.assertNotIn("OpalGate", self.delivered())
+        text = self.prompt("Find OpalGate")["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(text.count("OpalGate"), 1)
+        self.row("response_item", type="message", role="developer", content=[{"text": text}])
+        self.assertIsNone(self.prompt("Find OpalGate again."))
 
     def test_prompt_scan_fallback_and_recovery_only_from_confirmed_pre_reset_rows(self):
         self.user("Review the build")

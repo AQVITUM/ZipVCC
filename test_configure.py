@@ -51,17 +51,28 @@ class InstallerTests(unittest.TestCase):
                 self.assertTrue(tomllib.loads(installed)["features"]["token_budget"])
 
     def test_upgrade_legacy_three_hook_install(self):
-        self.home.mkdir()
-        clean = 'model = "example"\n[features]\nhooks = true\n'
-        command = "python3 -ISB /home/test/.codex/vcc/0.7.0-f826d8f80834/codex_vcc.py"
         events = {"PreCompact": "auto|manual", "SessionStart": "startup|clear|compact|resume",
                   "PostModelRequest": "*"}
+        self.check_upgrade("0.7.0-f826d8f80834", events)
+
+    def test_upgrade_four_hook_install(self):
+        events = {"PreCompact": "auto|manual", "SessionStart": "startup|clear|compact|resume|fork",
+                  "PostModelRequest": "*", "UserPromptSubmit": "*"}
+        self.check_upgrade("0.8.0-a955b36b3c2d", events)
+
+    def check_upgrade(self, version, events):
+        self.home.mkdir()
+        clean = 'model = "example"\n[features]\nhooks = true\n'
+        command = f"python3 -ISB /home/test/.codex/vcc/{version}/codex_vcc.py"
         state = [{"key": name, "currentHash": "old"} for name in events]
         old = setup.enable(clean) + setup.hook_config(command, events) + setup.trust_text(state) + setup.END
         self.assertEqual(setup.remove(old), clean)
         with self.assertRaises(RuntimeError):
             setup.remove(old.replace("auto|manual", "manual"))
         self.config.write_text(old)
+        with patch.object(self, "trust", "untrusted"), self.assertRaisesRegex(RuntimeError, "trust"):
+            setup.install()
+        self.assertEqual(setup.read_config(), old)
         setup.install()
         new = setup.read_config()
         self.assertEqual(setup.remove(new), clean)
@@ -70,7 +81,8 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|clear|compact|resume|fork")
         prompt = hooks["UserPromptSubmit"][0]
         self.assertEqual(prompt["matcher"], "*")
-        self.assertIn("/vcc/0.8.0-", prompt["hooks"][0]["command"])
+        self.assertIn("/vcc/0.9.0-", prompt["hooks"][0]["command"])
+        self.assertNotIn('trusted_hash = "old"', new)
         self.assertNotIn(command, new)
         with self.assertRaises(RuntimeError):
             setup.remove(new.replace("[[hooks.UserPromptSubmit]]", "[[hooks.Extra]]"))
@@ -81,6 +93,7 @@ class InstallerTests(unittest.TestCase):
         command = tomllib.loads(cfg)["hooks"]["PreCompact"][0]["hooks"][0]["command"]
         script = Path(shlex.split(command)[2])
         self.assertEqual(script.parent, self.home / "vcc" / setup.release_name())
+        self.assertTrue((script.parent / "recall.py").is_file())
         for directory in (self.home, self.home / "vcc", script.parent, script.parent / "vendor"):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         for name in setup.release_files():

@@ -1,4 +1,5 @@
 """Private, disposable SQLite index for one generation of a ZipVCC archive."""
+from collections import Counter
 from contextlib import closing
 import hashlib
 import json
@@ -34,9 +35,14 @@ ASCII_FOLDS = str.maketrans("İıſK", "iisk")
 
 def match_query(query, *, unicode_terms=False):
     # A necessary condition only. Verify each candidate in the original ZIP text.
-    pattern = r"\w{3,16}" if unicode_terms else "[a-zA-Z0-9_]{3,16}"
-    word = max(re.findall(pattern, query), key=len, default="").lower()
-    return " AND ".join(dict.fromkeys(f'"{word[i:i+3]}"' for i in range(len(word) - 2)))
+    if unicode_terms:
+        # Trigrams include punctuation in versions and paths. Sample both ends of long IDs.
+        word = query.translate(ASCII_FOLDS)
+    else:
+        word = max(re.findall("[a-zA-Z0-9_]{3,16}", query), key=len, default="").lower()
+    offsets = range(len(word) - 2)
+    grams = dict.fromkeys(word[i:i+3] for i in (*offsets[:7], *offsets[-7:]))
+    return " AND ".join('"' + gram.replace('"', '""') + '"' for gram in grams)
 
 
 def candidates(path, fingerprint, query, start):
@@ -53,10 +59,24 @@ def candidates(path, fingerprint, query, start):
 def prompt_candidates(path, fingerprint, terms):
     if not verified(path, fingerprint):
         return None
+    expressions = {match_query(t, unicode_terms=True) for t in terms} - {""}
+    if not expressions:
+        return None
     with open_index(path) as db:
-        return {line for term in terms for line, in db.execute(
-            "SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rowid DESC LIMIT 8",
-            (match_query(term, unicode_terms=True),))}
+        lines, counts = set(), Counter()
+        for expression in expressions:
+            recent = [n for n, in db.execute(
+                "SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rowid DESC LIMIT 64", (expression,))]
+            lines.update(recent[:8])
+            counts.update(recent)
+            if len(recent) > 8:
+                # Keep early decisions even if later logs repeat the same term.
+                lines.update(n for n, in db.execute(
+                    "SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rowid LIMIT 3", (expression,)))
+        # Cross-term FTS intersections can scan the whole index for disjoint common terms.
+        overlap = sorted((count, n) for n, count in counts.items() if count > 1 and n not in lines)
+        lines.update(n for _, n in overlap[-16:])
+        return lines
 
 
 def update(path, state, rows, results, terms):

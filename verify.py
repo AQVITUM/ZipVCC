@@ -118,20 +118,25 @@ def run_case(app, server, home, work, auto, release):
         assert all(b"hidden-fixture" not in row for row in rows)
         assert any(row.count(b"north ") == 20400 and row.count(b"south ") == 20600 for row in rows)
     assert "mark Q-731" not in json.dumps(server.calls[-1]), "probe fact already visible"
+
+    def probe(prompt):
+        before = len(server.calls)
+        send(prompt)
+        assert len(server.calls) == before + 1
+        request = server.calls[-1]
+        assert "Synthetic personalization remains intact." in json.dumps(request)
+        assert any(part.get("text") == prompt for item in request if item.get("role") == "user"
+                   for part in item.get("content", [])), "user prompt changed"
+        recalls = [part["text"] for item in request if item.get("role") == "developer"
+                   for part in item.get("content", []) if part.get("text", "").startswith(RECALL_HEADER)]
+        assert all(len(text.encode()) <= RECALL_BYTES and "hidden-fixture" not in text for text in recalls)
+        return recalls
+
     stats = home / "vcc/statistics.json"
     previous = json.loads(stats.read_bytes()) if stats.exists() else {}
-    before = len(server.calls)
-    send("Find JuniperGate.")
-    assert len(server.calls) == before + 1
-    assert "Synthetic personalization remains intact." in json.dumps(server.calls[-1])
-    assert any(part.get("text") == "Find JuniperGate." for item in server.calls[-1]
-               if item.get("role") == "user" for part in item.get("content", [])), "user prompt changed"
-    recalls = [part["text"] for item in server.calls[-1] if item.get("role") == "developer"
-               for part in item.get("content", []) if part.get("text", "").startswith(RECALL_HEADER)]
+    recalls = probe("Find JuniperGate.")
     assert len(recalls) == 1 and "mark Q-731" in recalls[0], "prompt missed archived fact"
-    assert len(recalls[0].encode()) <= RECALL_BYTES and "hidden-fixture" not in recalls[0]
-    send("Find JuniperGate again.")
-    assert len(server.calls) == before + 2
+    probe("Find JuniperGate again.")
     assert json.dumps(server.calls[-1]).count("mark Q-731") == 1, "duplicate automatic recall"
 
     def lookup_command(*args):
@@ -146,7 +151,10 @@ def run_case(app, server, home, work, auto, release):
     totals = json.loads(stats.read_bytes())
     for key, delta in dict(searches=3, matches=3, reads=1, failures=0).items():
         assert totals[key] == previous.get(key, 0) + delta, (key, previous, totals)
-    print("Startup guidance, automatic recall, deduplication and statistics verified")
+    recalls = probe("Are we on the latest version now and did this recent compact work properly?")
+    assert sum("verify live" in text.lower() and "vcc/checks/" in text for text in recalls) == 1, (
+        "expected live verification guidance with a thread receipt reference")
+    print("Startup guidance, automatic recall, deduplication, statistics and live verification guidance verified")
     print("Automatic" if auto else "Manual × 2", "verified bytes", check["delivered_bytes"], "of", check["byte_limit"])
 
 

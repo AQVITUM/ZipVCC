@@ -1,5 +1,46 @@
 # Compaction speed and detail retention
 
+## Automatic retrieval
+
+We compared 0.8 ([`a8e2184`](https://github.com/AQVITUM/ZipVCC/commit/a8e21848957362eb8c3f41673bd5a5c27e9f633b)) with 0.9 (`0.9.0-38968e11216a`) in three paired local replays on macOS 27.3.1, arm64, Python 3.15.3. Each replay ran 448 prompts across 29 synthetic threads per version. Counts were identical across runs. Timings show the median of each run’s corresponding percentile.
+
+| Prompt hook metric | 0.8 | 0.9 |
+| --- | ---: | ---: |
+| Answer in first excerpt | 240/318 | 316/318 |
+| Answer in any of up to three excerpts | 276/318 | 317/318 |
+| Unanswerable prompts that received excerpts | 85/130 | 4/130 |
+| Excerpts without the reference answer | 603/927 | 65/382 |
+| Additional excerpts repeating the answer | 48 | 0 |
+| Extra context across 448 prompts | 175,185 bytes | 82,854 bytes |
+| Estimated extra tokens | 43,916 | 20,808 |
+| Median prompt hook | 1.47 ms | 1.68 ms |
+| 95th percentile prompt hook | 2.00 ms | 2.36 ms |
+
+Each temporary home used the actual Python hooks, verified ZIP and SQLite index. We simulated an empty automatic reset and confirmed delivery. Each question started from that same state within its thread. The harness asserts that each reference answer is in the archive and absent from the handoff. A hit requires the answer string inside the returned excerpt. A useful related passage can still count as a miss. Timings include transcript checks and counter updates and exclude interpreter startup. Byte counts include the full injected message. Token estimates round up each message at four bytes per token. No model or network was used.
+
+The [408 generated prompts](benchmark_recall.py) cover 17 categories with recurring templates and distractors. Answer recovery rose from 249/288 to 288/288. The [40 handwritten prompts](benchmark_cases.py) mix topics, corrections, languages, ambiguous questions and code. Recovery rose from 27/30 to 29/30. All four 0.9 false positives came from this smaller set. Both versions missed a question about “reversal instructions” when only “rollback checklist” appeared in history.
+
+Both sets informed tuning, including a change after an early 0.9 candidate recovered only 18/30 handwritten answers. Treat these as regression measurements. They cannot establish accuracy on unseen conversations, model answer quality or billing savings.
+
+### Reproduce the comparison
+
+Run from the 0.9 checkout with Python 3.11+ and SQLite FTS5 trigram support. The script runs both checkouts in isolated processes and prints JSON for each group. Use a trusted baseline.
+
+```sh
+baseline=$(mktemp -d)
+git archive a8e21848957362eb8c3f41673bd5a5c27e9f633b | tar -xf - -C "$baseline"
+python3 -B benchmark_recall.py "$baseline"
+```
+
+### Larger archive
+
+A separate synthetic thread per version had one goal and 10,000 matched tool calls with 260-byte repetitive outputs, each containing a unique worker ID. The transcript was 4,628,025 bytes before the simulated reset. Median of 11 prompt submissions per query and execution mode, without a model. The successful lookup targeted the 43rd output. Interpreter startup accounted for much of the elapsed time.
+
+| Query | 0.8 in process | 0.9 in process | 0.8 fresh Python | 0.9 fresh Python |
+| --- | ---: | ---: | ---: | ---: |
+| Matching worker ID | 24.02 ms | 24.37 ms | 143.74 ms | 145.27 ms |
+| Absent worker ID | 22.65 ms | 22.67 ms | 141.76 ms | 144.05 ms |
+
 ## Compaction speed
 
 ### Live Codex sessions · 99% less compaction time
