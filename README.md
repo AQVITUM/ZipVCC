@@ -26,6 +26,10 @@ Compact long sessions locally. Pull the exact error, file path or instruction ba
 
 ---
 
+## What changed in 0.7?
+
+ZipVCC now reuses a verified archive, searches a local SQLite index and brings relevant older excerpts into the next handoff automatically. A [100-reset test](BENCHMARK.md#repeated-compactions-and-storage) recovered the first instruction and an early tool result after the result had left the handoff. A model can still miss a fact or misunderstand an older decision.
+
 ## Find the missing line
 
 **2,048 CSV files. One failure.** The log has scrolled out of context. Your next message is “Which header broke the import? Show me the original error.”
@@ -86,9 +90,9 @@ In this synthetic run, the handoff was **95.2% smaller** than the eligible text.
 > [!IMPORTANT]
 > **Experimental · local Codex only.** ZipVCC replaces the separate summarization request on supported resets. It uses experimental Codex behavior, stores unencrypted local copies and passes selected text to the model. Read [Security and privacy](SECURITY.md) first.
 
-Use Python 3.11 or newer, Git and the [Codex CLI](https://developers.openai.com/codex/cli/). Make sure `codex` is on your `PATH` and that `python3` resolves to a trusted interpreter in both your shell and the Codex environment used for archive lookup. Review the checkout before running its scripts.
+Use Python 3.11 or newer with SQLite, Git and the [Codex CLI](https://developers.openai.com/codex/cli/). Make sure `codex` is on your `PATH` and that `python3` resolves to a trusted interpreter in both your shell and the Codex environment used for archive lookup. Review the checkout before running its scripts.
 
-The scripts target macOS and Linux. The full integration has been tested on macOS with Codex CLI 0.179.0. Native Windows, hosted ChatGPT and cloud tasks are outside the tested scope.
+The scripts target macOS and Linux. The full integration has been tested on macOS with Codex CLI 0.180.0-alpha.5. Native Windows, hosted ChatGPT and cloud tasks are outside the tested scope.
 
 ```sh
 git clone https://github.com/AQVITUM/ZipVCC.git
@@ -111,7 +115,7 @@ python3 -B configure.py install
 python3 -B verify.py
 ```
 
-Expect three trusted hooks and both manual and automatic verification messages. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
+Expect three trusted hooks, two successive manual resets and an automatic reset. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
 
 The installer copies the runtime under `$CODEX_HOME/vcc/`, records the interpreter path, and saves the initial configuration in `vcc/before-vcc.toml`. Keep that Python installation available. Existing hook settings, an explicit `token_budget` setting, disabled hooks or an unsupported configuration layout can cause the installer to stop. Review conflicts before making changes. Avoid enabling the reset flag on its own.
 
@@ -139,16 +143,20 @@ Removal leaves the local archives, runtime versions and backup intact. See [clea
 
 | [Codex hook](https://developers.openai.com/codex/hooks/) | What ZipVCC does |
 | --- | --- |
-| `PreCompact` | Reads the current thread, stages sanitized text in a ZIP and prepares a bounded handoff. Requests a stop if preparation fails. |
+| `PreCompact` | Verifies the checkpoint, processes new rows and stages a ZIP, search index and bounded handoff. Requests a stop if preparation fails. |
 | `SessionStart` | Checks the reset and injects the handoff after an empty reset. Skips injection if a native summary is detected. Checks for missing delivery on resume. |
 | `PostModelRequest` | Compares the recorded handoff with its expected digest, records a receipt and clears confirmed pending data. |
 
-If redaction leaves no readable text in the latest request, ZipVCC asks Codex to stop the reset. Send a short, non-sensitive restatement of the task before retrying.
+If the latest request contains only an image or redaction leaves no readable text, ZipVCC asks Codex to stop the reset. Send a short, non-sensitive restatement of the task before retrying.
 
 <details>
 <summary><strong>How does ZipVCC decide what fits?</strong></summary>
 
 The normal allowance is **16,000 bytes plus the encoded instruction allowance**, capped at **48,000 bytes** including formatting and escaping. Small windows and retained context can lower the ceiling. The allocator reserves complete sanitized requests when they fit. It gives the most space among outcome lists to open failures and distributes remaining space among files, commands, errors and fixes. Oversized messages can be sampled at the beginning, middle and end.
+
+When all requests cannot fit, ZipVCC gives priority to the latest task, the original goal and up to eight older user rows with related terms or instruction cues. English and German cues include prohibitions, decisions, pending work and corrections. The handoff keeps the original speakers and row order. It does not decide which obligations are still open.
+
+Up to eight words from the latest direct request guide automatic selection of older user text, replies and tool results. The indexed path considers the latest 256 tool outputs and up to eight additional candidates per term. It can focus an excerpt around a match. Delegated tasks and tool output cannot initiate this retrieval. No extra model call is made.
 
 Tool excerpts and references share up to one third of the handoff budget, at most **8,000 bytes**. Up to 1,536 of those bytes can index paths and errors from longer results. These are byte limits. Actual token use varies.
 
@@ -164,7 +172,18 @@ When tools are available and permitted, Codex can use the versioned command prin
 | `search 'literal' [after-row]` | Up to five matching rows, each with a snippet around its first case-insensitive match and the snippet’s starting character offset |
 | `read N [character-offset]` | Up to 1,000 characters from row N and a continuation offset |
 
-Lookup requires a persistent, readable transcript. The ZIP is created before handoff sampling, with one entry per eligible row. Redaction, unavailable tool output and exclusions still apply. Lookups and the next model request consume context. A model may need a reminder to search.
+The ZIP holds one entry per eligible transcript row before handoff sampling. A SQLite FTS5 trigram index narrows literal searches. ZipVCC checks each match against the ZIP, preserving case-insensitive search and pagination. Short queries, queries without a three-character ASCII word fragment and unavailable indexes use a scan. A Python build without the trigram tokenizer uses full rebuilds and scans. A model may need a reminder to search.
+
+Lookup requires the original thread in the active sessions tree. Reading a transcript that Codex compressed to `.jsonl.zst` requires Python 3.14+ with standard-library Zstandard support. An individual member over 64 MiB exceeds the lookup limit. Redaction, unavailable tool output and exclusions still apply.
+
+</details>
+
+<details>
+<summary><strong>Does the archive grow with every reset?</strong></summary>
+
+Each thread has one current ZIP and one optional SQLite file. The next generation uses temporary copies. ZipVCC hashes the prior transcript bytes and checks the archive and index before it parses and compresses new rows. A rollback, changed prefix or incompatible checkpoint forces a rebuild from the original transcript. The receipt’s `reused_bytes` reports how much of the transcript skipped parsing in that preparation.
+
+The 20-second hook timeout still applies. Verification, copying, ZIP directory handling and handoff selection still depend on history size. Codex stores its own transcript, including delivered handoffs. See [measured storage examples](BENCHMARK.md#repeated-compactions-and-storage) and [cleanup](SECURITY.md#what-stays-on-disk).
 
 </details>
 

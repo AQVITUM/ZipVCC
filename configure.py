@@ -135,7 +135,7 @@ def enable(clean):
 
 
 def release_files():
-    names = ("codex_vcc.py", "vendor/projector.py", "LICENSE", "NOTICE", "vendor/LICENSE", "vendor/NOTICE")
+    names = ("codex_vcc.py", "archive_index.py", "vendor/projector.py", "LICENSE", "NOTICE", "vendor/LICENSE", "vendor/NOTICE")
     return {name: (ROOT / name).read_bytes() for name in names}
 
 
@@ -143,7 +143,7 @@ def release_name(files=None):
     digest = hashlib.sha256()
     for name, data in (files or release_files()).items():
         digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
-    return "0.6.0-" + digest.hexdigest()[:12]
+    return "0.7.0-" + digest.hexdigest()[:12]
 
 
 def write_once(path, data):

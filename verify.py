@@ -33,7 +33,7 @@ class Fixture(BaseHTTPRequestHandler):
                         arguments=json.dumps({"cmd": "cat fixture.log; exit 7", "login": False}))
         else:
             item = dict(type="message", role="assistant", id=f"msg_{n}", status="completed",
-                        content=[dict(type="output_text", text="fixture complete", annotations=[])])
+                        content=[dict(type="output_text", text=f"fixture complete {n}", annotations=[])])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -71,6 +71,17 @@ def run_case(app, server, home, work, auto, release):
         assert len(server.calls) == 2, "manual compaction contacted the model"
         send("Continue.")
         assert len(server.calls) == 3
+        # A second reset must reuse the first generation, without replaying its handoff.
+        assert json.loads(receipt.read_bytes())["status"] == "delivered"
+        indexed = (home / "vcc/archives" / f"{tid}.sqlite").is_file()
+        app.complete("thread/compact/start", tid)
+        assert len(server.calls) == 3, "second compaction contacted the model"
+        send("Check the original failure.")
+        assert len(server.calls) == 4
+        if indexed:
+            assert json.loads(receipt.read_bytes())["reused_bytes"] > 0, "archive was rebuilt"
+        else:
+            print("SQLite trigram indexing unavailable. Verified full rebuild and scan fallback.")
     assert not any(i.get("type") == "compaction_trigger" for req in server.calls for i in req)
     texts = [part["text"] for item in server.calls[-1] if item.get("role") == "developer"
              for part in item.get("content", []) if part.get("text", "").startswith(HEADER)]
@@ -83,8 +94,10 @@ def run_case(app, server, home, work, auto, release):
     assert "hidden-fixture" not in texts[0]
     if not auto:
         # The manual reset follows a completed assistant reply. Check the actual request.
-        assert "fixture complete" in texts[0]
-        assert json.dumps(server.calls[-1]).count("fixture complete") == 1, "duplicate prior reply"
+        assert texts[0].count("Continue.") == 1
+        for n in (2, 3):
+            assert f"fixture complete {n}" in texts[0]
+            assert json.dumps(server.calls[-1]).count(f"fixture complete {n}") == 1, "duplicate prior reply"
     check = json.loads(receipt.read_bytes())
     assert check["status"] == "delivered" and check["summary_sha256"] == digest(texts[0])
     assert check["delivered_bytes"] == len(texts[0].encode()) <= check["byte_limit"]
@@ -93,6 +106,7 @@ def run_case(app, server, home, work, auto, release):
     assert json.loads((home / "vcc/last-delivery.json").read_bytes())["status"] == "delivered"
     assert not (home / "vcc/pending" / f"{tid}.json").exists()
     assert not (home / "vcc/pending" / f"{tid}.zip").exists()
+    assert not (home / "vcc/pending" / f"{tid}.sqlite").exists()
     with zipfile.ZipFile(home / "vcc/archives" / f"{tid}.zip") as archive:
         assert archive.testzip() is None
         rows = [archive.read(name) for name in archive.namelist()]
@@ -104,7 +118,7 @@ def run_case(app, server, home, work, auto, release):
         cwd=work, env=dict(HOME=str(home.parent), CODEX_HOME=str(home), CODEX_THREAD_ID=tid), timeout=10)
     hits = json.loads(result.split(b"\n", 1)[1])
     assert len(hits) == 1 and "lane XJ-913" in hits[0]["text"] and b"hidden-fixture" not in result
-    print("Automatic" if auto else "Manual", "verified bytes", check["delivered_bytes"], "of", check["byte_limit"])
+    print("Automatic" if auto else "Manual × 2", "verified bytes", check["delivered_bytes"], "of", check["byte_limit"])
 
 
 def verify():

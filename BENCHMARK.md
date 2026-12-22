@@ -74,3 +74,45 @@ The index accounted for most of the improvement. The published transcript caps r
 ## Limits
 
 The summaries differ in length and structure. Literal matches can be incidental. A higher score does not establish semantic accuracy, spontaneous archive use or successful repository repairs. The benchmark excludes normal continuation costs. This repository includes synthetic tests for the installation and handoff contract. It does not redistribute benchmark conversations, model outputs or an automated live evaluation.
+
+## Repeated compactions and storage
+
+### What survives a reset?
+
+Both 0.6 (`77cd2fd`) and 0.7 (`0.7.0-f826d8f80834`) passed [100 synthetic hook cycles](test_cycles.py) in a growing thread, including a rollback. Each cycle recorded a matching delivery receipt. At the end, lookup returned the first user instruction and an early tool result that was absent from the final handoff. The rolled-back turn and previous developer handoffs were absent from the archive.
+
+We also ran the same [overflow fixtures](test_recall.py) through both versions of the handoff allocator. These examples test literal inclusion in the quoted body before the transport header. They were designed to exercise the selection rules. They cannot establish general recall or model accuracy.
+
+| Fixture | Encoded body budget | 0.6 | 0.7 |
+| --- | ---: | ---: | ---: |
+| Older user rules, decisions and pending work among 250 later requests | 48,000 bytes | 2/6 | 6/6 |
+| Related user, assistant and tool facts among unrelated results | 16,000 bytes | 1/3 | 3/3 |
+
+### What does another compaction cost?
+
+Medians of three fresh temporary homes per version on macOS 27.3.1, arm64, Python 3.15.3. Each transcript started with a goal and 10,000 matched tool calls returning 260 bytes each, with repeated log text and a unique reference. We simulated an empty reset, confirmed delivery, added one matched call and result, and repeated the cycle. Timings cover in-process hooks and lookups without Python startup or a model. The first transcript measured 4,628,170 bytes.
+
+| Operation | 0.6 | 0.7 |
+| --- | ---: | ---: |
+| First PreCompact | 2,407 ms | 1,417 ms |
+| PreCompact after one more result | 2,397 ms | 78 ms |
+| SessionStart after that reset | 1.1 ms | 4.9 ms |
+| Literal search near the end | 113 ms | 21 ms |
+| Literal search with no match | 109 ms | 22 ms |
+| Direct row read | 17.7 ms | 20.1 ms |
+| Final archive, index and receipt files | 1.74 MB | 2.92 MB |
+
+The index uses more disk space. Verifying the transcript prefix also adds work to direct reads. A separate 0.7 replay interleaved 979,997 additional usage, developer and context records for **1,000,000 transcript rows** (106,687,892 bytes, still 10,000 eligible tool results). Across three runs the median first preparation took 3.09 s, the next took 129 ms and a late search took 71 ms. A million eligible results would be a different workload. The 20-second hook deadline can still be exceeded.
+
+### How much space do 100 compactions use?
+
+One synthetic 0.7 chat per workload, with a short user request, matched tool calls and one recorded handoff per reset. Short results were 260-byte repetitive logs. Longer results contained 4,000 bytes of generated paths, checks and varying numbers. Figures use decimal units and logical file sizes after delivery. The projection multiplies one chat by 10,000. It excludes temporary staging, filesystem overhead, Codex databases, other app data and any later transcript compression.
+
+| Results per reset | ZIP | Index | Codex transcript | 10,000 chats including transcripts |
+| --- | ---: | ---: | ---: | ---: |
+| 1 short | 0.03 MB | 0.08 MB | 1.02 MB | 11.3 GB |
+| 10 short | 0.19 MB | 0.22 MB | 1.50 MB | 19.0 GB |
+| 100 short | 1.75 MB | 1.44 MB | 5.67 MB | 88.6 GB |
+| 10 longer | 1.14 MB | 1.47 MB | 5.33 MB | 79.5 GB |
+
+Each chat kept one current archive and index. Large tool results, images in the original transcript and multiple agents can change the totals substantially.

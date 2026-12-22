@@ -11,18 +11,33 @@ from uuid import uuid4
 import codex_vcc as vcc
 
 
+def has_trigram():
+    db = vcc.sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE VIRTUAL TABLE probe USING fts5(text, tokenize='trigram')")
+        return True
+    except vcc.sqlite3.OperationalError:
+        return False
+    finally:
+        db.close()
+
+
+TRIGRAM = has_trigram()
+
+
 class HookTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name).resolve()
         self.enterContext(patch.object(vcc, "HOME", home))
-        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.6.0-aabbccddeeff/codex_vcc.py"'))
+        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.7.0-aabbccddeeff/codex_vcc.py"'))
         sid = str(uuid4())
         self.path = home / "sessions" / "2026/12/21" / f"rollout-test-{sid}.jsonl"
         self.path.parent.mkdir(parents=True)
         self.pending = home / "vcc/pending" / f"{sid}.json"
         self.archive = home / "vcc/archives" / f"{sid}.zip"
+        self.index = self.archive.with_suffix(".sqlite")
         self.enterContext(patch.dict(os.environ, CODEX_THREAD_ID=sid))
         self.receipt = home / "vcc/checks" / f"{sid}.json"
         self.event = {"session_id": sid, "transcript_path": str(self.path)}
@@ -530,6 +545,140 @@ class HookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             vcc.lookup("read", "../other")
 
+    @unittest.skipUnless(TRIGRAM, "SQLite trigram indexing unavailable")
+    def test_append_reuses_only_verified_rows_and_pairs_split_calls(self):
+        self.user("Keep the API.")
+        self.output("old payload 82\npassword=hidden-value")
+        self.row("response_item", type="function_call", call_id="hidden-call-id", name="files")
+        offset = self.path.stat().st_size
+        self.prepare()
+        self.reset(258400, 18000)
+        self.start()
+        self.assertEqual(self.index.stat().st_mode & 0o777, 0o600)
+        state = vcc.archive_index.checkpoint(self.index)
+        self.assertNotIn("hidden-", json.dumps(state))
+        self.assertNotIn("old payload", json.dumps(state))
+        self.row("response_item", type="function_call_output", call_id="hidden-call-id", output="new payload 19")
+        self.user("Finish the task.")
+        with patch.object(vcc, "tool_text", wraps=vcc.tool_text) as clean:
+            warm = self.summary_body()
+            clean.assert_called_once_with("new payload 19")
+        self.assertEqual(json.loads(self.pending.read_bytes())["reused_bytes"], offset)
+        self.assertIn("old payload 82", warm)
+        self.assertIn("files: new payload 19", warm)
+        self.assertFalse(vcc.lookup("search", "new payload"))
+        with zipfile.ZipFile(self.pending.with_suffix(".zip")) as z:
+            appended = {n: z.read(n) for n in z.namelist()}
+        self.index.unlink()
+        self.assertEqual(warm, self.summary_body())
+        self.assertEqual(json.loads(self.pending.read_bytes())["reused_bytes"], 0)
+        with zipfile.ZipFile(self.pending.with_suffix(".zip")) as z:
+            self.assertEqual(appended, {n: z.read(n) for n in z.namelist()})
+
+    @unittest.skipUnless(TRIGRAM, "SQLite trigram indexing unavailable")
+    def test_indexed_lookup_and_automatic_recall_beyond_recent_results(self):
+        self.user("Review the build.")
+        self.output("padding " * 700 + "HafenTor code 42" + " tail" * 2500)
+        self.output("检查路径 code 84")
+        for i in range(300):
+            self.output(f"unrelated item {i} " + "more " * 90)
+        self.prepare()
+        self.reset(258400, 18000)
+        self.start()
+        with patch.object(zipfile.ZipFile, "read", autospec=True, side_effect=zipfile.ZipFile.read) as read:
+            self.assertEqual(vcc.lookup("search", "HAFENTOR")[0]["row"], 4)
+            self.assertEqual(vcc.lookup("search", "Aqueduct"), [])
+            self.assertEqual(read.call_count, 1)
+        self.user("Investigate HafenTor and 检查路径.")
+        body = self.summary_body()
+        self.assertIn("HafenTor code 42", body)
+        self.assertIn("检查路径 code 84", body)
+
+    @unittest.skipUnless(TRIGRAM, "SQLite trigram indexing unavailable")
+    def test_literal_search_matches_scan_including_unicode_and_punctuation(self):
+        self.user("Inspect the fixture.")
+        for i in range(12):
+            self.output(f"İſK.{i} δέλτα 检查路径 abc*def\nA «quote» abcd abcxyz")
+        self.prepare()
+        self.reset(258400, 18000)
+        self.start()
+        queries = ("isk", "δΈΛΤΑ", "检查路径", "abc*def", "abcxyz", "abcd abc", "ab", "«", "def\nA")
+        indexed = [vcc.lookup("search", query, 4) for query in queries]
+        self.assertTrue(all(len(page) == 5 for page in indexed))
+        self.index.write_bytes(b"damaged")
+        self.assertEqual(indexed, [vcc.lookup("search", query, 4) for query in queries])
+        self.assertTrue(self.summary_body())
+        self.assertEqual(json.loads(self.pending.read_bytes())["reused_bytes"], 0)
+
+    def test_no_trigram_and_legacy_archive_lookup(self):
+        self.user("Inspect the build.")
+        with patch.object(vcc.archive_index, "update", side_effect=vcc.sqlite3.OperationalError(
+                "no such tokenizer: trigram")):
+            self.prepare()
+        self.reset(258400, 18000)
+        self.start()
+        self.assertFalse(self.index.exists())
+        self.assertEqual(vcc.lookup("search", "inspect")[0]["row"], 2)
+        with zipfile.ZipFile(self.archive, "a") as z:
+            z.comment = json.dumps(json.loads(z.comment)[:2]).encode()
+        self.assertEqual(vcc.lookup("search", "inspect")[0]["row"], 2)
+        self.assertTrue(self.summary_body())
+        self.assertEqual(json.loads(self.pending.read_bytes())["reused_bytes"], 0)
+
+    def test_changed_prefix_rejects_stale_lookup_and_rebuilds_handoff(self):
+        self.user("Keep blue")
+        self.prepare()
+        self.path.write_bytes(self.path.read_bytes().replace(b"blue", b"gold"))
+        self.reset(258400, 18000)
+        summary = self.start()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Keep gold", summary)
+        self.assertNotIn("blue", summary)
+        self.path.write_bytes(self.path.read_bytes().replace(b"gold", b"grey"))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            vcc.lookup("read", 2)
+        self.assertFalse(self.index.exists())
+        self.assertIn("Keep grey", self.summary_body())
+
+    def test_refit_includes_late_pre_reset_input_only(self):
+        self.user("Check test results")
+        self.prepare()
+        self.user("Correction. Keep dispatch paused.")
+        self.reset(258400, 18000)
+        self.user("After reset")
+        text = self.start()["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Keep dispatch paused.", text)
+        self.assertNotIn("After reset", text)
+        self.assertEqual(vcc.lookup("search", "dispatch")[0]["row"], 3)
+        self.assertFalse(vcc.lookup("search", "After reset"))
+
+    def test_image_only_latest_request_stops_instead_of_reusing_previous_task(self):
+        self.user("Prior task")
+        self.item("UserMessage", content=[{"type": "image", "url": "hidden-image"}])
+        with self.assertRaisesRegex(ValueError, "no visible user message"):
+            self.prepare()
+        self.user("New task")
+        self.assertNotIn("hidden-image", self.summary_body())
+
+    def test_damaged_staged_or_committed_zip_is_rebuilt_from_source(self):
+        self.user("Remember the build")
+        self.output("Original result")
+        self.prepare()
+        self.pending.with_suffix(".zip").write_bytes(b"damaged")
+        self.reset(258400, 18000)
+        self.assertIn("Original result", self.start()["hookSpecificOutput"]["additionalContext"])
+        self.assertTrue(vcc.lookup("search", "Original result"))
+        self.archive.write_bytes(b"damaged")
+        self.assertIn("Original result", self.summary_body())
+        self.assertEqual(json.loads(self.pending.read_bytes())["reused_bytes"], 0)
+
+    def test_rewritten_native_reset_cleans_all_pending_files(self):
+        self.user("Keep blue")
+        self.prepare()
+        self.path.write_bytes(self.path.read_bytes().replace(b"blue", b"gold"))
+        self.row("compacted", message="native summary", replacement_history=[])
+        self.assertIsNone(self.start())
+        self.assertEqual(list(self.pending.parent.iterdir()), [])
+
     def test_zip_replacement_rollback_and_clear(self):
         self.user("Goal")
         self.output("keep")
@@ -543,6 +692,7 @@ class HookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             vcc.lookup("search", "removed fact")
         self.assertFalse(self.archive.exists())
+        self.assertFalse(self.index.exists())
         self.assertFalse(self.pending.exists())
         for n in range(2):
             self.user(f"Continue {n}")
@@ -552,12 +702,13 @@ class HookTests(unittest.TestCase):
             self.start()
             self.assertFalse(vcc.lookup("search", "removed fact"))
             self.assertEqual(len(vcc.lookup("search", "Continue")), n + 1)
-            self.assertEqual(list(self.archive.parent.iterdir()), [self.archive])
+            self.assertCountEqual(self.archive.parent.iterdir(), [self.archive, self.index] if TRIGRAM else [self.archive])
         row = vcc.lookup("search", "large page")[0]["row"]
         self.assertEqual(vcc.lookup("read", row)["next"], 1000)
         self.assertTrue(vcc.lookup("read", row, 1000)["text"])
         self.start("clear")
         self.assertFalse(self.archive.exists())
+        self.assertFalse(self.index.exists())
 
     def test_stale_lookup_keeps_newer_staged_reset(self):
         self.user("First task")
@@ -573,6 +724,24 @@ class HookTests(unittest.TestCase):
         self.assertTrue(self.pending.with_suffix(".zip").is_file())
         self.assertIn("New request", self.pending.read_text())
 
+    @unittest.skipUnless(vcc.sys.version_info >= (3, 14), "stdlib zstd requires Python 3.14")
+    def test_compressed_transcript_remains_searchable_until_detached(self):
+        from compression import zstd
+
+        self.user("Look for the original request.")
+        self.prepare()
+        self.reset(258400, 18000)
+        self.start()
+        compressed = self.path.with_suffix(".jsonl.zst")
+        compressed.write_bytes(zstd.compress(self.path.read_bytes()))
+        self.path.unlink()
+        vcc.sweep_archives()
+        self.assertEqual(vcc.lookup("search", "original request")[0]["row"], 2)
+        compressed.unlink()
+        vcc.sweep_archives()
+        self.assertFalse(self.archive.exists())
+        self.assertFalse(self.index.exists())
+
     def test_zip_sweep_only_removes_detached_chats(self):
         self.user("Remember the new task")
         self.prepare()
@@ -580,12 +749,15 @@ class HookTests(unittest.TestCase):
         self.start()
         other = self.archive.parent / "unrelated.zip"
         other.write_bytes(b"untouched")
-        vcc.sweep_archives()
+        with patch.object(zipfile, "ZipFile") as opened:
+            vcc.sweep_archives()
+            opened.assert_not_called()
         self.assertTrue(self.archive.exists())
         self.assertTrue(self.pending.exists())
         self.path.rename(self.path.with_suffix(".moved"))
         self.start("startup")
         self.assertFalse(self.archive.exists())
+        self.assertFalse(self.index.exists())
         self.assertFalse(self.pending.exists())
         self.assertTrue(other.exists())
 
