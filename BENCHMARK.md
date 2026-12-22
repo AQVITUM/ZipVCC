@@ -2,7 +2,33 @@
 
 ## Compaction speed
 
-ZipVCC 0.6 built a handoff and a searchable ZIP in a median **42.9 ms** across 143 Compact-Bench E2 histories. Native Codex took **25.54 s** to generate a text summary. The local step finished sooner on all 143 histories.
+### Live Codex sessions · 99% less compaction time
+
+ZipVCC 0.5 averaged **0.33 s** per manual compaction against **35.44 s** for native Codex. We ran each of two synthetic workloads once per method in fresh sessions, with matching prompts and the same compaction schedule. Both pairs used Codex CLI 0.179.0, GPT-6.3 Astra at ultra reasoning effort and the same ZipVCC 0.5 build.
+
+| Workload | Compactions per method | ZipVCC 0.5 total | Native Codex total | Time saved |
+| --- | ---: | ---: | ---: | ---: |
+| Log lookup, after each of two 333-row logs | 2 | 0.629 s | 16.948 s | 96.3% |
+| Python coding, after every second task | 6 | 2.031 s | 266.546 s | 99.2% |
+| **Combined** | **8** | **2.660 s** | **283.494 s** | **99.1%** |
+
+Each compaction counts equally. Divide each combined time by eight to get the means. The reduction is `100 × (1 − 2.660 / 283.494) = 99.06%`, rounded to **99%** in the headline.
+
+We used the duration Codex recorded for each manual compaction turn. This includes the native summary request or the ZipVCC hook. ZipVCC delivers its handoff on the next turn. That turn and later archive searches are outside this timing. Six of eight measurements came from one coding session per method, so the result depends heavily on that workload. The [full coding comparison](#how-much-time-did-a-full-coding-session-take) includes delivery and retrieval.
+
+<details>
+<summary>Individual compaction times in milliseconds, in run order</summary>
+
+| Workload | ZipVCC 0.5 | Native Codex |
+| --- | --- | --- |
+| Log lookup | 317 · 312 | 7,403 · 9,545 |
+| Python coding | 305 · 320 · 335 · 345 · 359 · 367 | 24,919 · 30,595 · 42,699 · 48,803 · 55,918 · 63,612 |
+
+</details>
+
+### Compact-Bench replay · 595× ratio of medians
+
+In a separate test on 143 matched Compact-Bench E2 histories, ZipVCC 0.6 built a handoff and a searchable ZIP in a median **42.9 ms**. Native Codex generated a text summary in a median **25.543 s**. Dividing the two medians gives `25,543 ms / 42.9 ms ≈ 595×`. The local step finished sooner on all 143 histories.
 
 | Native Codex mode | Matched histories | ZipVCC 0.6 median | Codex median | Ratio of medians |
 | --- | ---: | ---: | ---: | ---: |
@@ -11,7 +37,7 @@ ZipVCC 0.6 built a handoff and a searchable ZIP in a median **42.9 ms** across 1
 
 [Download the per-history timings](docs/compaction-times.csv). Each row identifies a history by its zero-based position in the [pinned E2 dataset](https://huggingface.co/datasets/caijanfeng/compact-bench/tree/ff20521e6a2293ba74317efb076f0c338ca5fb6b/e2). Blank remote cells indicate histories outside that subset. Divide the Codex median by the ZipVCC median for the same rows, using milliseconds throughout.
 
-**What the clocks include.** ZipVCC ran in an already loaded Python process. The timer covered reading the prepared transcript, filtering text, writing the ZIP and building the handoff. The Codex timer ran from the compaction request through turn completion, including the model round trip. Both timers excluded setup and the next request. The ratios describe these two operations. Hook startup, handoff delivery and later archive searches also take time in a live session.
+**What the clocks include.** ZipVCC ran in an already loaded Python process. The timer covered reading the prepared transcript, filtering text, writing the ZIP and building the handoff. The Codex timer ran from the compaction request through turn completion, including the model round trip. Both timers excluded setup and the next request. This replay skips ZipVCC hook startup, so the 595× ratio applies only to these two operations. We kept these timings separate from the live average above.
 
 **Why two Codex modes?** The text path exposes a summary for [retention scoring](#compact-bench-e2). The default remote checkpoint is opaque. For that comparison, we timed live remote compaction on 22 histories selected for a recall test and matched them to the same histories in the local replay. We sampled every sixth history starting at index 2 and excluded two without eligible questions. The two rows overlap. The following quiz response alone took a median 4.10 s with the ZipVCC handoff and 2.91 s with the remote checkpoint.
 

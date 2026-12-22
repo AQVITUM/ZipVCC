@@ -3,12 +3,17 @@
 <p align="center"><strong>Give Codex a rewind button.</strong><br>
 Compact long sessions locally. Pull the exact error, file path or instruction back from a searchable ZIP.</p>
 
-<h2 align="center">ZipVCC 0.6 &nbsp; 42.9 ms &nbsp; · &nbsp; Native Codex &nbsp; 25.54 s</h2>
+<h2 align="center">⚡ 99% less compaction time</h2>
 
 <p align="center">
-  <strong>Median compaction time across 143 matched histories</strong><br>
-  ZipVCC built the handoff and ZIP locally. Codex’s text compactor made a model request.<br>
-  <a href="BENCHMARK.md#compaction-speed">See timing details and the default remote comparison</a>
+  <strong>ZipVCC 0.5 averaged 0.33 s per compaction vs 35.44 s for native Codex.</strong><br>
+  Eight live manual compactions per method across two workloads. Timing ended before the next request.
+</p>
+
+<p align="center">
+  <strong>In a separate test on 143 histories, Codex’s text compactor took 595× as long at the median.</strong><br>
+  ZipVCC 0.6 built the ZIP and handoff locally in <strong>42.9 ms</strong>. Codex took <strong>25.54 s</strong> including the model call.<br>
+  <a href="BENCHMARK.md#compaction-speed">See the methodology, raw timings and default remote comparison</a>
 </p>
 
 <p align="center">
