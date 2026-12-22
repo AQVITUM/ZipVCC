@@ -26,9 +26,11 @@ Compact long sessions locally. Pull the exact error, file path or instruction ba
 
 ---
 
-## What changed in 0.7?
+## What changed in 0.8?
 
-ZipVCC now reuses a verified archive, searches a local SQLite index and brings relevant older excerpts into the next handoff automatically. A [100-reset test](BENCHMARK.md#repeated-compactions-and-storage) recovered the first instruction and an early tool result after the result had left the handoff. A model can still miss a fact or misunderstand an older decision.
+ZipVCC now tells Codex how to find missing history at startup, resume, fork, clear and after a supported reset. Once a thread has an archive, a new prompt can retrieve relevant excerpts even between compactions. Codex receives the guidance and excerpts as separate developer context. Your typed prompt, personalization and Codex’s own instructions stay intact. The added text uses input tokens.
+
+The new hook searches only the current thread. A short query, ambiguous wording or redaction can still leave gaps. [How automatic retrieval works](#automatic-retrieval) covers the limits and the four local counters. [The 100-reset test](BENCHMARK.md#repeated-compactions-and-storage) covers historical lookup.
 
 ## Find the missing line
 
@@ -108,14 +110,14 @@ Preflight uses a disposable Codex home, synthetic transcripts and a local loopba
 
 ### 2. Install and verify
 
-Use the same Python executable for installation and verification. Installation **trusts three local hook commands** and enables `features.token_budget` in the selected Codex home. This affects new local sessions across projects sharing that home. The default is `~/.codex`. To select another home, set `CODEX_HOME` to the same absolute path for both the scripts and Codex.
+Use the same Python executable for installation and verification. Installation **trusts four local hook commands** and enables `features.token_budget` in the selected Codex home. This affects new local sessions across projects sharing that home. The default is `~/.codex`. To select another home, set `CODEX_HOME` to the same absolute path for both the scripts and Codex.
 
 ```sh
 python3 -B configure.py install
 python3 -B verify.py
 ```
 
-Expect three trusted hooks, two successive manual resets and an automatic reset. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
+Expect four trusted hooks, two successive manual resets and an automatic reset. The fixture checks that a later prompt retrieves a fact absent from the handoff, that repeating the question avoids a duplicate and that personalization stays visible. `verify.py` checks the installed code and copies the managed hook settings into a temporary Codex home for synthetic loopback tests. Confirm the first real compaction in a **new conversation**. Existing conversations can keep their previous hooks, and a desktop app may ship a different CLI version.
 
 The installer copies the runtime under `$CODEX_HOME/vcc/`, records the interpreter path, and saves the initial configuration in `vcc/before-vcc.toml`. Keep that Python installation available. Existing hook settings, an explicit `token_budget` setting, disabled hooks or an unsupported configuration layout can cause the installer to stop. Review conflicts before making changes. Avoid enabling the reset flag on its own.
 
@@ -144,10 +146,21 @@ Removal leaves the local archives, runtime versions and backup intact. See [clea
 | [Codex hook](https://developers.openai.com/codex/hooks/) | What ZipVCC does |
 | --- | --- |
 | `PreCompact` | Verifies the checkpoint, processes new rows and stages a ZIP, search index and bounded handoff. Requests a stop if preparation fails. |
-| `SessionStart` | Checks the reset and injects the handoff after an empty reset. Skips injection if a native summary is detected. Checks for missing delivery on resume. |
+| `SessionStart` | Supplies retrieval guidance on startup, resume, fork and clear. Checks the reset and injects the handoff after an empty reset. Skips injection if a native summary is detected. Checks for missing delivery on resume. |
+| `UserPromptSubmit` | Searches eligible history for the current prompt and supplies a few matching excerpts when available. |
 | `PostModelRequest` | Compares the recorded handoff with its expected digest, records a receipt and clears confirmed pending data. |
 
 If the latest request contains only an image or redaction leaves no readable text, ZipVCC asks Codex to stop the reset. Send a short, non-sensitive restatement of the task before retrying.
+
+### Automatic retrieval
+
+On a user prompt with searchable terms, ZipVCC checks the current thread and its transcript, then ranks candidate rows by word overlap. It uses up to eight terms and fetches up to eight indexed candidates per term. Without an index it checks the first 16 and most recent 128 entries. The prompt path reads at most 4 MiB of candidate text from the ZIP. It skips exact excerpts already in the handoff or recent recall messages where possible. Up to three quoted excerpts share a **1,536-byte** limit including their warning, row numbers and offsets.
+
+The guidance asks Codex to search before guessing at an earlier decision or asking for the same information again. It asks Codex to flag uncertainty after repeated misses. The model still decides whether to perform further lookups. Commands and excerpts can appear in the Codex transcript.
+
+A missing or damaged index permits a bounded ZIP scan. For an unreadable or legacy ZIP, ZipVCC can retry from a confirmed pre-reset transcript up to 16 MiB in plaintext. If verification fails, the prompt proceeds with a warning and no historical text. The next successful compaction can rebuild the archive. Earlier adapters can remain active in existing conversations.
+
+`$CODEX_HOME/vcc/statistics.json` holds just four global counters. `searches` counts automatic and manual search attempts. `matches` counts searches with at least one match, including results already visible. `reads` counts explicit row reads. `failures` counts failed operations, excluding ordinary misses. A read-only sandbox or busy lock can prevent an update. These counts cannot establish whether the model used a result. There is no background monitor or extra model call.
 
 <details>
 <summary><strong>How does ZipVCC decide what fits?</strong></summary>
@@ -165,7 +178,7 @@ Tool excerpts and references share up to one third of the handoff budget, at mos
 <details>
 <summary><strong>How does Codex retrieve the original line?</strong></summary>
 
-When tools are available and permitted, Codex can use the versioned command printed in the handoff. The command accepts no archive path and selects the current thread using `CODEX_THREAD_ID`.
+When tools are available and permitted, Codex can use the versioned command in the session guidance or handoff. The command accepts no archive path and selects the current thread using `CODEX_THREAD_ID`.
 
 | Arguments after the helper command | Result |
 | --- | --- |

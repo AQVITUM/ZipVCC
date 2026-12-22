@@ -50,6 +50,15 @@ def candidates(path, fingerprint, query, start):
             (expression, start))]
 
 
+def prompt_candidates(path, fingerprint, terms):
+    if not verified(path, fingerprint):
+        return None
+    with open_index(path) as db:
+        return {line for term in terms for line, in db.execute(
+            "SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rowid DESC LIMIT 8",
+            (match_query(term, unicode_terms=True),))}
+
+
 def update(path, state, rows, results, terms):
     """Append postings and save sanitized projection state. Never store raw response items."""
     with closing(sqlite3.connect(path)) as db:

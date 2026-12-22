@@ -18,17 +18,18 @@ from server import app_server
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
 CONFIG = HOME / "config.toml"
-EVENTS = {"PreCompact": "auto|manual", "SessionStart": "startup|clear|compact|resume",
-          "PostModelRequest": "*"}
+LEGACY_EVENTS = {"PreCompact": "auto|manual", "SessionStart": "startup|clear|compact|resume",
+                 "PostModelRequest": "*"}
+EVENTS = {**LEGACY_EVENTS, "SessionStart": "startup|clear|compact|resume|fork", "UserPromptSubmit": "*"}
 FLAG = "token_budget = true # codex-vcc\n"
 FEATURES = "[features] # codex-vcc\n"
 JOIN = "# codex-vcc added a final newline\n"
 BEGIN, END = "# >>> codex-vcc\n", "# <<< codex-vcc\n"
 
 
-def hook_config(command):
+def hook_config(command, events=EVENTS):
     text = BEGIN
-    for event, matcher in EVENTS.items():
+    for event, matcher in events.items():
         limit = ", additionalContextLimit = 0" if event == "SessionStart" else ""
         text += (f'[[hooks.{event}]]\nmatcher = "{matcher}"\n'
                  f'hooks = [{{ type = "command", command = {json.dumps(command, ensure_ascii=False)}, timeout = 20{limit} }}]\n')
@@ -39,7 +40,7 @@ def reviewed(hooks, config, command):
     selected = [h for h in hooks if h["sourcePath"] == str(config) and h["command"] == command]
     names = {h["eventName"][0].upper() + h["eventName"][1:] for h in selected}
     if len(selected) != len(EVENTS) or names != EVENTS.keys():
-        raise RuntimeError("Codex did not discover the three expected VCC hooks")
+        raise RuntimeError("Codex did not discover the expected VCC hooks")
     for h in selected:
         name = h["eventName"][0].upper() + h["eventName"][1:]
         if (EVENTS[name] != (h["matcher"] or "*") or h["handlerType"] != "command"
@@ -97,8 +98,9 @@ def remove(text):
         state = [{"key": k, "currentHash": v["trusted_hash"]} for k, v in hooks["state"].items()]
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Inspect the VCC block manually") from exc
-    if (FLAG not in before or len(state) != len(EVENTS) or
-            hook_config(command) + trust_text(state) != BEGIN + block):
+    events = EVENTS if "UserPromptSubmit" in hooks else LEGACY_EVENTS
+    if (FLAG not in before or len(state) != len(events) or
+            hook_config(command, events) + trust_text(state) != BEGIN + block):
         raise RuntimeError("Unexpected content inside the VCC block")
     clean = before.replace(FLAG, "")
     if FEATURES in clean:
@@ -143,7 +145,7 @@ def release_name(files=None):
     digest = hashlib.sha256()
     for name, data in (files or release_files()).items():
         digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
-    return "0.7.0-" + digest.hexdigest()[:12]
+    return "0.8.0-" + digest.hexdigest()[:12]
 
 
 def write_once(path, data):

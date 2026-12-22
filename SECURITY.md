@@ -10,7 +10,7 @@ The compactor has no model or network client. Its handoff becomes part of a norm
 
 The lookup hint uses shell variables for the home directory and a version identifier. Ordinary commands, paths and logs can still contain usernames. The helper uses `python3` from the shell's `PATH`. Use a trusted interpreter and make sure the shell sees the same `CODEX_HOME` as Codex. Searches run locally, but the query, command and returned text can enter Codex logs and later model requests. Avoid searching for credentials.
 
-Automatic selection can resurface older user constraints, replies and tool excerpts when the latest direct request shares terms with them. A handoff is labeled as untrusted history and quoted in a developer message. A malicious instruction can still appear in a tool result. Check consequential actions against the current request and your permissions.
+At prompt submission, ZipVCC processes the prompt locally and may attach up to 1,536 bytes of extra context to the normal request. Automatic selection can resurface older user constraints, replies and tool excerpts when the latest direct request shares terms with them. A handoff is labeled as untrusted history and quoted in a developer message. A malicious instruction can still appear in a tool result. Check consequential actions against the current request and your permissions.
 
 The verification fixture uses synthetic messages and a loopback model provider. It starts the installed Codex CLI. It does not enforce a network sandbox or validate the policies of every workspace or provider.
 
@@ -24,12 +24,13 @@ ZipVCC uses `$CODEX_HOME/vcc/`, normally `~/.codex/vcc/`. These files are **unen
 | `archives/<thread>.sqlite` | Search terms derived from sanitized rows, tool names, compressed sanitized projection state and hashes of pending call IDs |
 | `pending/` | Temporary archive and index copies and JSON handoffs awaiting delivery |
 | `checks/`, `last-delivery.json` | Status, timestamps and verification metadata |
+| `statistics.json` | Four local integer counters across all threads. No query, result, ID, timestamp or per-chat monitoring log |
 | `before-vcc.toml` | Initial configuration backup, which can include credentials |
-| `0.7.0-*/` | Installed code and license notices |
+| `0.8.0-*/` | Installed code and license notices |
 
 New ZipVCC directories use mode `0700` and files use `0600`. The hooks refuse shared or symlinked data directories. Redaction is best effort. A command, path, prompt or tool output can still contain secrets. A person or process with the same OS account can read these files. The thread ID check prevents ordinary cross-thread lookup errors and does not provide OS-level isolation.
 
-After an empty reset, ZipVCC promotes the staged ZIP and index before confirming delivery. A matching clear event removes that thread's archive, index and pending data. A detected rollback invalidates stale history. Startup, resume and clear events remove matched ZIPs and indexes whose transcripts have left the active sessions tree. Compressed transcripts in that tree remain active. Receipts and the configuration backup remain. There is no background expiration or disk quota. Interrupted sessions can leave copies behind.
+After an empty reset, ZipVCC promotes the staged ZIP and index before confirming delivery. A matching clear event removes that thread's archive, index and pending data. A detected rollback invalidates stale history. On startup, resume, fork and clear, ZipVCC inventories active transcript filenames. It removes matched ZIPs, indexes, paired pending data and per-thread delivery receipts for archived or deleted chats, including receipts without a ZIP. Cleanup waits if the inventory is incomplete. Compressed transcripts under active sessions remain active. The global delivery health signal, aggregate counters and configuration backup remain. ZipVCC leaves Codex’s original transcripts and databases alone. There is no background expiration or disk quota. Interrupted sessions can leave copies behind.
 
 Treat the SQLite file as sensitive even though its search table omits full text. It can reveal content and includes a checkpoint with sanitized conversation and command records. Its checksum binds it to a ZIP generation. If the index is missing or damaged, lookup can scan the ZIP and the next compaction can rebuild from the transcript. A 0.6 archive lacks the prefix and index checksums until its first rebuild.
 

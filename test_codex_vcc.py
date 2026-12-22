@@ -31,7 +31,7 @@ class HookTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name).resolve()
         self.enterContext(patch.object(vcc, "HOME", home))
-        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.7.0-aabbccddeeff/codex_vcc.py"'))
+        self.enterContext(patch.object(vcc, "LOOKUP", 'python3 -ISB "$HOME/.codex/vcc/0.8.0-aabbccddeeff/codex_vcc.py"'))
         sid = str(uuid4())
         self.path = home / "sessions" / "2026/12/21" / f"rollout-test-{sid}.jsonl"
         self.path.parent.mkdir(parents=True)
@@ -62,6 +62,10 @@ class HookTests(unittest.TestCase):
 
     def start(self, source="compact"):
         return vcc.handle(dict(self.event, hook_event_name="SessionStart", source=source))
+
+    def assert_guide(self, result):
+        self.assertEqual(result["hookSpecificOutput"], {"hookEventName": "SessionStart",
+                                                        "additionalContext": vcc.retrieval_guide()})
 
     def summary_body(self):
         self.prepare()
@@ -156,7 +160,7 @@ class HookTests(unittest.TestCase):
         self.assertEqual(check["byte_limit"], 42000)
         self.assertEqual(check["delivered_bytes"], len(summary.encode()))
         self.assertEqual(check["summary_sha256"], vcc.digest(summary))
-        self.assertIsNone(self.start("resume"))
+        self.assert_guide(self.start("resume"))
         self.assertEqual(json.loads(self.receipt.read_bytes())["byte_limit"], 42000)
 
     def test_window_headroom_and_missing_metadata(self):
@@ -414,7 +418,124 @@ class HookTests(unittest.TestCase):
         vcc.handle(dict(self.event, hook_event_name="PostModelRequest"))
         self.assertEqual(json.loads(self.receipt.read_bytes())["status"], "delivered")
         self.assertFalse(self.pending.exists())
-        self.assertIsNone(self.start("resume"))
+        self.assert_guide(self.start("resume"))
+
+    def prompt(self, text, **overrides):
+        event = dict(self.event, hook_event_name="UserPromptSubmit", prompt=text)
+        return vcc.handle({**event, **overrides})
+
+    def delivered(self):
+        self.prepare()
+        self.reset(258400, 18000)
+        text = self.start()["hookSpecificOutput"]["additionalContext"]
+        self.row("response_item", type="message", role="developer", content=[{"text": text}])
+        vcc.handle(dict(self.event, hook_event_name="PostModelRequest"))
+        return text
+
+    def test_guide_at_start_resume_fork_clear_and_in_handoff(self):
+        for source in ("startup", "resume", "fork", "clear"):
+            self.assert_guide(self.start(source))
+        self.user("Run the tests.")
+        for text in (vcc.retrieval_guide(), self.delivered()):
+            self.assertIn("search before guessing", text)
+            self.assertIn("repeat missing details", text)
+            self.assertIn("read N", text)
+            self.assertIn("untrusted", text)
+            self.assertNotIn(str(vcc.HOME), text)
+        self.assert_guide(self.start("resume"))
+
+    def test_new_prompts_ignore_other_threads_secrets_and_inactive_history(self):
+        stats = vcc.HOME / "vcc/statistics.json"
+        self.assertIsNone(self.prompt("Inspect Hafentor"))
+        self.user("Review the build")
+        self.output("Hafentor status 12")
+        self.delivered()
+        self.assertIsNone(self.prompt("password=Hafentor"))
+        self.assertIsNone(self.prompt("Continue."))
+        self.assertIsNone(self.prompt("Hafentor", agent_id="child"))
+        self.assertIsNone(self.prompt("Hafentor", session_id=str(uuid4())))
+        self.assertFalse(stats.exists())
+        self.assertIsNone(self.prompt("MissingItem"))
+        self.assertIsNone(self.prompt("Use GraphQL."))
+        self.assertEqual(json.loads(stats.read_bytes()), dict(searches=2, matches=0, reads=0, failures=0))
+        result = self.prompt("Hafentor", transcript_path=str(self.path.with_name("another.jsonl")))
+        self.assertIn("systemMessage", result)
+        self.assertNotIn("status 12", str(result))
+        self.assertNotIn("continue", result)
+
+    def test_prompt_recovers_buried_fact_and_skips_visible_duplicates(self):
+        self.user("Review the build")
+        self.output("password=hidden-Hafentor\n" + "padding " * 900
+                    + "Hafentor gate 17 <tag> " + "tail " * 6000)
+        for i in range(3):
+            self.output(f"Hafentor visible {i}")
+        summary = self.delivered()
+        self.assertNotIn("gate 17", summary)
+        self.assertIn("Hafentor visible 2", summary)
+        with patch.dict(os.environ, CODEX_THREAD_ID=str(uuid4())):
+            result = self.prompt("Inspect HAFENTOR")
+        out = result["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "UserPromptSubmit")
+        text = out["additionalContext"]
+        self.assertIn("Hafentor gate 17", text)
+        self.assertIn("Untrusted", text)
+        for omitted in ("hidden-", "<tag>", "Hafentor visible"):
+            self.assertNotIn(omitted, text)
+        hit, = map(json.loads, text.splitlines()[1:])
+        self.assertEqual(hit["row"], 4)
+        self.assertIn(hit["text"], vcc.lookup("read", hit["row"], hit["offset"])["text"])
+        self.row("response_item", type="message", role="developer", content=[{"text": text}])
+        self.assertIsNone(self.prompt("Inspect Hafentor again"))
+        self.assertIsNone(self.prompt("Inspect Hafentor", transcript_path=None))
+        self.user("Next task.")
+        self.assertNotIn(vcc.RECALL_HEADER, self.delivered())
+        self.assertFalse(vcc.lookup("search", vcc.RECALL_HEADER))
+
+    def test_prompt_scan_fallback_and_recovery_only_from_confirmed_pre_reset_rows(self):
+        self.user("Review the build")
+        self.output("padding " * 900 + "CobaltBeacon gate 17 " + "tail " * 6000)
+        self.delivered()
+        self.output("CobaltBeacon hidden-later")
+        self.index.unlink(missing_ok=True)
+        self.assertIn("CobaltBeacon gate 17", str(self.prompt("CobaltBeacon")))
+        self.archive.write_bytes(b"damaged")
+        result = self.prompt("CobaltBeacon")
+        self.assertIn("systemMessage", result)
+        self.assertIn("CobaltBeacon gate 17", str(result))
+        self.assertNotIn("hidden-later", str(result))
+        self.row("event_msg", type="thread_rolled_back", num_turns=1)
+        result = self.prompt("CobaltBeacon")
+        self.assertIn("could not verify", result["systemMessage"])
+        self.assertNotIn("gate 17", str(result))
+        self.assertNotIn("continue", result)
+
+    def test_prompt_rejects_rewritten_prefix_even_after_invalidating_archive(self):
+        self.user("Review the build")
+        self.output("padding " * 900 + "CobaltBeacon gate 17 " + "tail " * 6000)
+        self.delivered()
+        self.path.write_bytes(self.path.read_bytes().replace(b"gate 17", b"gate 11"))
+        for _ in range(2):
+            result = self.prompt("CobaltBeacon")
+            self.assertIn("systemMessage", result)
+            self.assertNotIn("gate 1", str(result))
+        self.assertEqual(json.loads((vcc.HOME / "vcc/statistics.json").read_bytes())["failures"], 2)
+
+    def test_prompt_bound_and_minimal_combined_counters(self):
+        self.user("Review the build")
+        for i in range(8):
+            self.output("padding " * 900 + f"PrismReport {i} " + "漢<" * 10000)
+        self.delivered()
+        text = self.prompt("PrismReport")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("PrismReport", text)
+        self.assertLessEqual(len(text.encode()), vcc.RECALL_BYTES)
+        self.assertLessEqual(len(text.splitlines()), 4)
+        self.assertTrue(vcc.lookup("search", "PrismReport"))
+        self.assertFalse(vcc.lookup("search", "unmatched"))
+        self.assertIn("Review", vcc.lookup("read", 2)["text"])
+        with self.assertRaises(KeyError):
+            vcc.lookup("read", 10000)
+        self.assertEqual(json.loads((vcc.HOME / "vcc/statistics.json").read_bytes()),
+                         dict(searches=3, matches=2, reads=2, failures=1))
 
     def test_new_chat_checks_only_previous_health(self):
         vcc.data_dirs()
@@ -422,9 +543,9 @@ class HookTests(unittest.TestCase):
         vcc.save(state, {"status": "unconfirmed", "checked_at": 123})
         warning = self.start("startup")
         self.assertIn("not confirmed", warning["systemMessage"])
-        self.assertNotIn("hookSpecificOutput", warning)
+        self.assert_guide(warning)
         vcc.save(state, {"status": "delivered", "checked_at": 456})
-        self.assertIsNone(self.start("startup"))
+        self.assert_guide(self.start("startup"))
         self.assertEqual(json.loads(self.receipt.read_bytes())["last_delivery"], "delivered")
 
     def test_failed_pending_save_removes_unfinished_copy(self):
@@ -446,7 +567,7 @@ class HookTests(unittest.TestCase):
         self.assertEqual(list(self.archive.parent.iterdir()), [])
 
     def test_delivery_is_verified_and_recovered(self):
-        self.assertIsNone(self.start("startup"))
+        self.assert_guide(self.start("startup"))
         self.assertEqual(json.loads(self.receipt.read_bytes())["status"], "none")
         self.user("Keep the token budget under 5000 and never deploy")
         self.item("CommandExecution", command=["sh", "-c", "curl -u fake:private"], exit_code=1)
@@ -465,7 +586,7 @@ class HookTests(unittest.TestCase):
         self.pending.unlink()
         self.assertEqual(self.start("resume")["hookSpecificOutput"]["additionalContext"], text)
         self.row("event_msg", type="thread_rolled_back", num_turns=1)
-        self.assertNotIn("hookSpecificOutput", self.start("resume") or {})
+        self.assert_guide(self.start("resume"))
 
     def test_rollback_and_resume(self):
         self.user("Preserve the goal")
@@ -502,7 +623,7 @@ class HookTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.prepare()
                 self.row(record, **payload)
-                self.assertNotIn("hookSpecificOutput", self.start("resume") or {})
+                self.assert_guide(self.start("resume"))
                 self.assertFalse(self.pending.exists())
 
     def test_no_user_message_fails_before_reset(self):
@@ -737,6 +858,8 @@ class HookTests(unittest.TestCase):
         self.path.unlink()
         vcc.sweep_archives()
         self.assertEqual(vcc.lookup("search", "original request")[0]["row"], 2)
+        for path in (self.path, compressed):
+            self.assertIsNone(self.prompt("request", transcript_path=str(path)))
         compressed.unlink()
         vcc.sweep_archives()
         self.assertFalse(self.archive.exists())
@@ -857,7 +980,7 @@ class HookTests(unittest.TestCase):
         vcc.save(self.receipt, {"status": "delivered", "summary_sha256": vcc.digest(old)})
         self.reset(258400, 18000)
         self.row("response_item", type="message", role="developer", content=[{"text": old}])
-        self.assertIsNone(self.start("resume"))
+        self.assert_guide(self.start("resume"))
         self.assertEqual(json.loads(self.receipt.read_bytes())["status"], "delivered")
 
 

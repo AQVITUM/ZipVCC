@@ -50,6 +50,31 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(setup.remove(installed), clean)
                 self.assertTrue(tomllib.loads(installed)["features"]["token_budget"])
 
+    def test_upgrade_legacy_three_hook_install(self):
+        self.home.mkdir()
+        clean = 'model = "example"\n[features]\nhooks = true\n'
+        command = "python3 -ISB /home/test/.codex/vcc/0.7.0-f826d8f80834/codex_vcc.py"
+        events = {"PreCompact": "auto|manual", "SessionStart": "startup|clear|compact|resume",
+                  "PostModelRequest": "*"}
+        state = [{"key": name, "currentHash": "old"} for name in events]
+        old = setup.enable(clean) + setup.hook_config(command, events) + setup.trust_text(state) + setup.END
+        self.assertEqual(setup.remove(old), clean)
+        with self.assertRaises(RuntimeError):
+            setup.remove(old.replace("auto|manual", "manual"))
+        self.config.write_text(old)
+        setup.install()
+        new = setup.read_config()
+        self.assertEqual(setup.remove(new), clean)
+        hooks = tomllib.loads(new)["hooks"]
+        self.assertEqual(len(hooks["state"]), 4)
+        self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|clear|compact|resume|fork")
+        prompt = hooks["UserPromptSubmit"][0]
+        self.assertEqual(prompt["matcher"], "*")
+        self.assertIn("/vcc/0.8.0-", prompt["hooks"][0]["command"])
+        self.assertNotIn(command, new)
+        with self.assertRaises(RuntimeError):
+            setup.remove(new.replace("[[hooks.UserPromptSubmit]]", "[[hooks.Extra]]"))
+
     def test_first_install_and_later_edits(self):
         setup.install()
         cfg = setup.read_config()
@@ -58,7 +83,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(script.parent, self.home / "vcc" / setup.release_name())
         for directory in (self.home, self.home / "vcc", script.parent, script.parent / "vendor"):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-        for name in ("NOTICE", "LICENSE", "vendor/NOTICE", "vendor/LICENSE", "codex_vcc.py", "vendor/projector.py"):
+        for name in setup.release_files():
             path = script.parent / name
             self.assertEqual(path.read_bytes(), (setup.ROOT / name).read_bytes())
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)

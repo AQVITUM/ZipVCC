@@ -12,7 +12,7 @@ import tomllib
 import zipfile
 
 from configure import BEGIN, CONFIG, END, HOME, ROOT, read_config, release_files, release_name, remove, reviewed
-from codex_vcc import HEADER, MAX_BYTES, digest, private_dir
+from codex_vcc import HEADER, MAX_BYTES, RECALL_BYTES, RECALL_HEADER, digest, private_dir
 from server import app_server, codex_cli
 
 
@@ -65,6 +65,10 @@ def run_case(app, server, home, work, auto, release):
 
     send("Investigate synthetic fixture 517. " + "north " * 20400 + "Keep route M7. " + "south " * 20600)
     assert len(server.calls) == 2, "unexpected model request"
+    assert "Synthetic personalization remains intact." in json.dumps(server.calls[0])
+    initial = [part["text"] for item in server.calls[0] if item.get("role") == "developer"
+               for part in item.get("content", []) if part.get("text", "").startswith("ZipVCC archives")]
+    assert len(initial) == 1 and "search before guessing" in initial[0] and "read N" in initial[0]
     if not auto:
         assert json.loads(receipt.read_bytes())["status"] == "none"
         app.complete("thread/compact/start", tid)
@@ -113,11 +117,36 @@ def run_case(app, server, home, work, auto, release):
         assert sum(b"lane XJ-913" in row for row in rows) == 1
         assert all(b"hidden-fixture" not in row for row in rows)
         assert any(row.count(b"north ") == 20400 and row.count(b"south ") == 20600 for row in rows)
-    result = subprocess.check_output(
-        [sys.executable, "-ISB", str(release / "codex_vcc.py"), "search", "lane XJ-913"],
-        cwd=work, env=dict(HOME=str(home.parent), CODEX_HOME=str(home), CODEX_THREAD_ID=tid), timeout=10)
-    hits = json.loads(result.split(b"\n", 1)[1])
-    assert len(hits) == 1 and "lane XJ-913" in hits[0]["text"] and b"hidden-fixture" not in result
+    assert "mark Q-731" not in json.dumps(server.calls[-1]), "probe fact already visible"
+    stats = home / "vcc/statistics.json"
+    previous = json.loads(stats.read_bytes()) if stats.exists() else {}
+    before = len(server.calls)
+    send("Find JuniperGate.")
+    assert len(server.calls) == before + 1
+    assert "Synthetic personalization remains intact." in json.dumps(server.calls[-1])
+    assert any(part.get("text") == "Find JuniperGate." for item in server.calls[-1]
+               if item.get("role") == "user" for part in item.get("content", [])), "user prompt changed"
+    recalls = [part["text"] for item in server.calls[-1] if item.get("role") == "developer"
+               for part in item.get("content", []) if part.get("text", "").startswith(RECALL_HEADER)]
+    assert len(recalls) == 1 and "mark Q-731" in recalls[0], "prompt missed archived fact"
+    assert len(recalls[0].encode()) <= RECALL_BYTES and "hidden-fixture" not in recalls[0]
+    send("Find JuniperGate again.")
+    assert len(server.calls) == before + 2
+    assert json.dumps(server.calls[-1]).count("mark Q-731") == 1, "duplicate automatic recall"
+
+    def lookup_command(*args):
+        result = subprocess.check_output(
+            [sys.executable, "-ISB", str(release / "codex_vcc.py"), *args],
+            cwd=work, env=dict(HOME=str(home.parent), CODEX_HOME=str(home), CODEX_THREAD_ID=tid), timeout=10)
+        assert b"hidden-fixture" not in result
+        return json.loads(result.split(b"\n", 1)[1])
+
+    hit, = lookup_command("search", "lane XJ-913")
+    assert "lane XJ-913" in lookup_command("read", str(hit["row"]))["text"]
+    totals = json.loads(stats.read_bytes())
+    for key, delta in dict(searches=3, matches=3, reads=1, failures=0).items():
+        assert totals[key] == previous.get(key, 0) + delta, (key, previous, totals)
+    print("Startup guidance, automatic recall, deduplication and statistics verified")
     print("Automatic" if auto else "Manual × 2", "verified bytes", check["delivered_bytes"], "of", check["byte_limit"])
 
 
@@ -153,10 +182,12 @@ def verify():
         home, work = root / "codex", root / "work"
         home.mkdir()
         work.mkdir()
-        (work / "fixture.log").write_text("FixtureBuildError: lane XJ-913\npassword=hidden-fixture\n")
+        (work / "fixture.log").write_text("FixtureBuildError: lane XJ-913\npassword=hidden-fixture\n"
+                                          + "north " * 300 + "JuniperGate mark Q-731" + " south" * 1000)
         source = home / "config.toml"
         key_path = json.dumps(str(CONFIG), ensure_ascii=False)[1:-1]
         source.write_text(f'''model_provider = "fixture"
+developer_instructions = "Synthetic personalization remains intact."
 model = "gpt-5.4"
 model_auto_compact_token_limit = 50000
 model_context_window = 150000
