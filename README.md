@@ -3,6 +3,14 @@
 <p align="center"><strong>Give Codex a rewind button.</strong><br>
 Compact long sessions locally. Pull the exact error, file path or instruction back from a searchable ZIP.</p>
 
+<h2 align="center">ZipVCC 0.6 &nbsp; 42.9 ms &nbsp; · &nbsp; Native Codex &nbsp; 25.54 s</h2>
+
+<p align="center">
+  <strong>Median compaction time across 143 matched histories</strong><br>
+  ZipVCC built the handoff and ZIP locally. Codex’s text compactor made a model request.<br>
+  <a href="BENCHMARK.md#compaction-speed">See timing details and the default remote comparison</a>
+</p>
+
 <p align="center">
   <a href="#find-the-missing-line"><strong>Play the demo</strong></a> &nbsp; · &nbsp;
   <a href="#quickstart">Quickstart</a> &nbsp; · &nbsp;
@@ -156,6 +164,8 @@ Lookup requires a persistent, readable transcript. The ZIP is created before han
 </details>
 
 ## What did we measure?
+
+**Compaction speed.** On a separate 22-history subset, Codex’s default remote compactor took a median **11.16 s**. ZipVCC 0.6 took **37.25 ms** to build the handoff and ZIP in a local replay. These timings exclude the next model request and any archive searches. [See the timing data and a full coding session comparison](BENCHMARK.md#compaction-speed).
 
 In a [Compact-Bench E2 comparison](BENCHMARK.md) on 143 matched histories, the 0.6 prototype retained 28.78% of annotated details directly, compared with 19.59% for 0.5. The native text compactor retained 9.40% in much shorter summaries. These scores measure literal detail retention. They do not establish better coding accuracy or lower bills.
 
